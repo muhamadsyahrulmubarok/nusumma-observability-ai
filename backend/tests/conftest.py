@@ -41,6 +41,27 @@ SCHEMAS: dict[str, list[dict[str, str]]] = {
 }
 
 
+METRIC_SCHEMAS: dict[str, dict[str, Any]] = {
+    "http_requests_total": {
+        "meta": {"metric_type": "Counter", "help": "HTTP requests", "unit": ""},
+        "schema": [{"name": n, "type": "Utf8"} for n in ("_timestamp", "value", "service_name", "status_code", "instance")],
+    },
+    "http_request_duration_seconds_bucket": {
+        "meta": {"metric_type": "Counter", "help": "", "unit": "seconds"},
+        "schema": [{"name": n, "type": "Utf8"} for n in ("_timestamp", "value", "le", "service_name")],
+    },
+}
+
+TRACE_SCHEMAS: dict[str, list[dict[str, str]]] = {
+    "default_traces": [
+        {"name": n, "type": "Utf8"} for n in (
+            "_timestamp", "trace_id", "span_id", "reference_parent_span_id", "service_name",
+            "operation_name", "start_time", "end_time", "duration", "span_status", "span_kind",
+        )
+    ],
+}
+
+
 class FakeOpenObserve:
     def __init__(self) -> None:
         self.searches: list[dict[str, Any]] = []
@@ -49,25 +70,47 @@ class FakeOpenObserve:
             {"http_route": "/api/leave", "p95_duration_ms": 950.0},
         ]
         self.search_status = 200
+        self.trace_hits: list[dict[str, Any]] = []
+        self.prom_calls: list[dict[str, Any]] = []
+        self.prom_status = 200
+        self.prom_data: dict[str, Any] = {"resultType": "matrix", "result": []}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/healthz":
             return httpx.Response(200, json={"status": "ok"})
+        stype = request.url.params.get("type")
         if path == "/api/default/streams":
-            if request.url.params.get("type") != "logs":
+            if stype == "metrics":
+                return httpx.Response(200, json={"list": [
+                    {"name": n, "stream_type": "metrics", "metrics_meta": m["meta"]} for n, m in METRIC_SCHEMAS.items()
+                ]})
+            if stype == "traces":
+                return httpx.Response(200, json={"list": [{"name": n, "stream_type": "traces"} for n in TRACE_SCHEMAS]})
+            if stype != "logs":
                 return httpx.Response(200, json={"list": []})
             return httpx.Response(200, json={"list": [{"name": n, "stream_type": "logs"} for n in SCHEMAS]})
         if path.startswith("/api/default/streams/") and path.endswith("/schema"):
             name = path.split("/")[4]
+            if stype == "metrics":
+                return httpx.Response(200, json={"name": name, "schema": METRIC_SCHEMAS[name]["schema"]})
+            if stype == "traces":
+                return httpx.Response(200, json={"name": name, "schema": TRACE_SCHEMAS[name]})
             return httpx.Response(200, json={"name": name, "schema": SCHEMAS[name]})
+        if path.startswith("/api/default/prometheus/api/v1/"):
+            self.prom_calls.append({"path": path, "params": dict(request.url.params),
+                                    "auth": request.headers.get("authorization")})
+            if self.prom_status != 200:
+                return httpx.Response(self.prom_status, json={"status": "error", "error": "bad query"})
+            return httpx.Response(200, json={"status": "success", "data": self.prom_data})
         if path == "/api/default/_search":
             body = json.loads(request.content)
             self.searches.append({"params": dict(request.url.params), "body": body,
                                   "auth": request.headers.get("authorization")})
             if self.search_status != 200:
                 return httpx.Response(self.search_status, json={"message": "Search field not found: foo"})
-            return httpx.Response(200, json={"took": 12, "hits": self.hits, "total": len(self.hits)})
+            hits = self.trace_hits if stype == "traces" else self.hits
+            return httpx.Response(200, json={"took": 12, "hits": hits, "total": len(hits)})
         return httpx.Response(404, json={"message": "not found"})
 
 

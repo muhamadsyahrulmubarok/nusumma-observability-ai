@@ -50,6 +50,13 @@ class SearchResult:
     scan_size: Any = None
 
 
+@dataclass
+class PromResult:
+    result_type: str  # "matrix" (range), "vector" (instant), "scalar" or "string"
+    result: list[Any]
+    duration_ms: int
+
+
 def _seg(value: str) -> str:
     return quote(value, safe="")
 
@@ -163,6 +170,33 @@ class OpenObserveClient:
             for f in fields
             if isinstance(f, dict) and f.get("name")
         ]
+
+    async def promql(
+        self,
+        org: str,
+        query: str,
+        start_s: int,
+        end_s: int,
+        step_s: int | None,
+    ) -> "PromResult":
+        """Range query (``step_s`` set) or instant query at ``end_s``."""
+        if step_s:
+            path, params = "query_range", {"query": query, "start": start_s, "end": end_s, "step": f"{step_s}s"}
+        else:
+            path, params = "query", {"query": query, "time": end_s}
+        t0 = time.monotonic()
+        data = await self._request("GET", f"/api/{_seg(org)}/prometheus/api/v1/{path}", params=params)
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        if not isinstance(data, dict) or data.get("status") not in (None, "success"):
+            msg = data.get("error") if isinstance(data, dict) else None
+            raise OpenObserveError(f"PromQL query failed: {msg or 'unexpected response'}")
+        body = data.get("data") if isinstance(data.get("data"), dict) else {}
+        result = body.get("result")
+        return PromResult(
+            result_type=str(body.get("resultType", "")),
+            result=result if isinstance(result, list) else [],
+            duration_ms=duration_ms,
+        )
 
     async def search(
         self,

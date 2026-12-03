@@ -154,7 +154,8 @@ def test_follow_up_receives_history(client, llm):
     payload = json.loads([c for c in llm.calls if c["kind"] == "planner"][-1]["messages"][0].content)
     roles = [h["role"] for h in payload["conversation_history"]]
     assert roles == ["user", "assistant"]
-    assert "hris_access_logs" in payload["conversation_history"][1]["sql"]
+    prev = payload["conversation_history"][1]["queries"][0]
+    assert prev["method"] == "sql" and "hris_access_logs" in prev["query"]
 
 
 def test_audit_records_metadata(client, llm):

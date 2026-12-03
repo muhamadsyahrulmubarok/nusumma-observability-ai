@@ -95,6 +95,14 @@ class QuerySettings(BaseModel):
     max_streams_in_prompt: int = 15
     max_fields_per_stream: int = 200
     preview_ttl_seconds: int = 900
+    # Cross-signal questions may run several queries (logs + metrics + traces).
+    max_queries_per_question: int = 3
+    # PromQL: points per series in a range query, and series kept per result.
+    promql_max_points: int = 120
+    promql_max_series: int = 50
+    max_promql_length: int = 2000
+    # Spans fetched when reconstructing one trace.
+    max_trace_spans: int = 1000
 
 
 class DataProtectionSettings(BaseModel):

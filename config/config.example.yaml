@@ -67,6 +67,10 @@ query:
   max_streams_in_prompt: 15
   max_fields_per_stream: 200
   preview_ttl_seconds: 900
+  max_queries_per_question: 3    # cross-signal questions: logs + metrics + traces
+  promql_max_points: 120         # points per series in a PromQL range query
+  promql_max_series: 50          # series kept per PromQL result
+  max_trace_spans: 1000          # spans fetched when reconstructing one trace
 
 data_protection:
   max_rows_to_llm: 50
@@ -107,7 +111,7 @@ authorization:
       organizations:
         "*":
           streams: ["*"]
-          stream_types: [logs]
+          stream_types: [logs, metrics, traces]
     sre:
       organizations:
         default:

@@ -46,6 +46,14 @@ _VALUE_RULES: list[tuple[str, re.Pattern[str]]] = [
 _NIK = re.compile(r"(?<!\d)\d{16}(?!\d)")
 _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+# Epoch timestamps in microseconds are 16 digits, the same shape as a NIK, and
+# nanosecond span times can pass the card check, so numbers in time-named fields
+# are never treated as identifiers.
+_TIME_FIELD = re.compile(
+    r"(^|[_.])(timestamp|time|ts|date|datetime|at|time_bucket|duration|duration_ms|duration_us)$",
+    re.IGNORECASE,
+)
+_DIGITS = re.compile(r"^-?\d+(\.\d+)?$")
 
 
 @dataclass
@@ -124,6 +132,23 @@ class Redactor:
             text = text[:max_chars] + "…[truncated]"
         return text
 
+    def redact_obj(self, value: Any, stats: RedactionStats | None = None, max_chars: int | None = None,
+                   _key: str = "", _depth: int = 0) -> Any:
+        """Redact a nested structure, keeping its shape (for summaries shown as data)."""
+        stats = stats if stats is not None else RedactionStats()
+        if _key and self.is_sensitive_field(_key) and value not in (None, ""):
+            stats.fields_masked += 1
+            return MASK
+        if _depth > 6:
+            return self._redact_value(value, stats, max_chars)
+        if isinstance(value, dict):
+            return {k: self.redact_obj(v, stats, max_chars, str(k), _depth + 1) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.redact_obj(v, stats, max_chars, _key, _depth + 1) for v in value]
+        if _key and _is_time_number(_key, value):
+            return value
+        return self._redact_value(value, stats, max_chars)
+
     def redact_rows(
         self,
         rows: list[dict[str, Any]],
@@ -140,7 +165,19 @@ class Redactor:
                 if self.is_sensitive_field(key) and value not in (None, ""):
                     new[key] = MASK
                     stats.fields_masked += 1
+                elif _is_time_number(key, value):
+                    new[key] = value
                 else:
                     new[key] = self._redact_value(value, stats, max_chars)
             out.append(new)
         return out, stats
+
+
+def _is_time_number(key: str, value: Any) -> bool:
+    if not _TIME_FIELD.search(key) and key != "_timestamp":
+        return False
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    return isinstance(value, str) and bool(_DIGITS.match(value))

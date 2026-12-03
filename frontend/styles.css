@@ -125,6 +125,7 @@ select { min-width: 150px; }
 
 .section h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 4px; }
 .section ul { margin: 0; padding-left: 18px; }
+.result-title { font-size: 13px; margin: 14px 0 6px; }
 .section.limitations { border-left: 3px solid var(--warn); padding-left: 10px; }
 
 details.query { border: 1px solid var(--border); border-radius: 8px; }

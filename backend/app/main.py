@@ -33,6 +33,7 @@ from app.storage.conversations import ConversationStore
 from app.storage.db import Database
 from app.storage.kv import PreviewStore, SettingsStore
 from app.tools.compiler import PlanCompiler
+from app.tools.promql import PromQLCompiler, PromQLGuard
 from app.tools.openobserve_client import OpenObserveClient
 from app.tools.schema_discovery import SchemaRegistry
 
@@ -63,6 +64,8 @@ def build_container(
         schemas=schemas,
         guard=QueryGuard(settings.query),
         compiler=PlanCompiler(settings.query.default_limit, settings.query.max_limit),
+        promql_compiler=PromQLCompiler(settings.query),
+        promql_guard=PromQLGuard(settings.query),
         openobserve=oo,
         planner=Planner(router, settings.ai.max_plan_attempts),
         analyst=Analyst(router),

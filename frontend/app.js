@@ -222,10 +222,24 @@ function renderResponse(r, { fromHistory = false } = {}) {
     listSection("Limitations", r.limitations, "limitations"),
   );
 
-  if (!fromHistory && r.result && r.result.rows && r.result.rows.length) {
-    const chart = renderChart(r.visualization, r.result);
-    if (chart) card.append(chart);
-    card.append(renderTable(r.result));
+  const results = r.results && r.results.length ? r.results : (r.result ? [r.result] : []);
+  if (!fromHistory && results.some((t) => (t.rows && t.rows.length) || t.summary)) {
+    const many = results.length > 1;
+    if (many && r.evidence && r.evidence.correlation) {
+      const c = renderCorrelation(r.evidence.correlation);
+      if (c) card.append(c);
+    }
+    results.forEach((t, i) => {
+      if (many || t.title) card.append(el("h3", { class: "result-title", text: `${t.title || `Result ${i + 1}`} · ${METHOD_LABEL[t.method] || t.method || "SQL"}` }));
+      if (t.summary) card.append(renderTraceSummary(t.summary));
+      if (!t.rows || !t.rows.length) {
+        card.append(el("div", { class: "muted", text: "No rows." }));
+        return;
+      }
+      const chart = !many ? renderChart(r.visualization, t) : null;
+      if (chart) card.append(chart);
+      card.append(renderTable(t));
+    });
   } else if (fromHistory && r.queries && r.queries.length) {
     card.append(el("div", { class: "muted", text: "Result rows are not stored in history. Re-run the question to see them." }));
   }
@@ -239,6 +253,28 @@ function renderResponse(r, { fromHistory = false } = {}) {
   return el("div", { class: "msg" }, card);
 }
 
+const METHOD_LABEL = { sql: "SQL", promql: "PromQL", trace: "Trace" };
+
+function renderTraceSummary(sm) {
+  const items = [
+    sm.root ? `Root: ${sm.root.service_name} · ${sm.root.operation_name}` : null,
+    sm.total_duration_ms != null ? `Duration: ${formatCell(sm.total_duration_ms)} ms` : null,
+    `Spans: ${sm.span_count}`,
+    sm.services && sm.services.length ? `Services: ${sm.services.join(", ")}` : null,
+    `Error spans: ${sm.error_span_count}`,
+  ].filter(Boolean);
+  return el("div", { class: "section" }, el("ul", {}, items.map((t) => el("li", { text: t }))));
+}
+
+function renderCorrelation(c) {
+  const items = [];
+  for (const [key, label] of [["shared_services", "Shared services"], ["shared_hosts", "Shared hosts"], ["shared_trace_ids", "Shared trace IDs"]]) {
+    if (c[key] && c[key].length) items.push(`${label}: ${c[key].map((x) => `${x.value} (${x.in.join(", ")})`).join("; ")}`);
+  }
+  for (const p of c.peaks || []) items.push(`Peak of ${p.query}: ${formatCell(p.value)} at ${p.time}`);
+  return items.length ? listSection("Correlation (computed from the results)", items) : null;
+}
+
 function renderQuery(q) {
   const copy = el("button", { class: "btn btn-small", type: "button", text: "Copy" });
   copy.addEventListener("click", async () => {
@@ -248,7 +284,7 @@ function renderQuery(q) {
   });
   const statusCls = q.status === "success" ? "ok" : "bad";
   return el("details", { class: "query" },
-    el("summary", {}, `Query · ${q.telemetry_type} · ${q.streams.join(", ")}`),
+    el("summary", {}, `${q.title ? q.title + " · " : ""}${METHOD_LABEL[q.language] || "SQL"} · ${q.telemetry_type} · ${q.streams.join(", ")}`),
     el("div", { class: "query-body" },
       el("pre", { class: "sql", text: q.query }),
       el("div", { class: "query-meta" },

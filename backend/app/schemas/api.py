@@ -26,6 +26,9 @@ class ChatRequest(BaseModel):
 
 class QueryInfo(BaseModel):
     telemetry_type: StreamType
+    language: Literal["sql", "promql"] = "sql"
+    method: Literal["sql", "promql", "trace"] = "sql"
+    title: str | None = None
     organization: str
     streams: list[str]
     query: str
@@ -42,6 +45,8 @@ class Evidence(BaseModel):
     queries_executed: int = 0
     rows_returned: int = 0
     rows_sent_to_llm: int = 0
+    # Cross-query links (shared services/hosts/trace ids, peak times) when 2+ queries ran.
+    correlation: dict[str, Any] = Field(default_factory=dict)
 
 
 class Analysis(BaseModel):
@@ -52,6 +57,10 @@ class Analysis(BaseModel):
 
 
 class ResultTable(BaseModel):
+    title: str | None = None
+    method: Literal["sql", "promql", "trace"] = "sql"
+    # Trace reconstruction: root, duration, services, error and slowest spans.
+    summary: dict[str, Any] | None = None
     columns: list[str] = Field(default_factory=list)
     rows: list[dict[str, Any]] = Field(default_factory=list)
     total: int = 0
@@ -66,7 +75,9 @@ class ChatResponse(BaseModel):
     analysis: Analysis = Field(default_factory=Analysis)
     evidence: Evidence = Field(default_factory=Evidence)
     queries: list[QueryInfo] = Field(default_factory=list)
+    # First query's result (kept for older clients); ``results`` has one entry per query.
     result: ResultTable | None = None
+    results: list[ResultTable] = Field(default_factory=list)
     visualization: dict[str, Any] = Field(default_factory=lambda: {"type": "none"})
     limitations: list[str] = Field(default_factory=list)
     follow_up_questions: list[str] = Field(default_factory=list)
@@ -88,6 +99,8 @@ class QueryPreviewResponse(BaseModel):
     organization: str
     stream_type: StreamType
     streams: list[str]
+    language: Literal["sql", "promql"] = "sql"
+    # The query text (named ``sql`` for backward compatibility; PromQL when language is promql).
     sql: str
     time_range: str
     limit: int

@@ -4,3 +4,4 @@ httpx>=0.27,<1.0
 pydantic>=2.7,<3
 PyYAML>=6.0
 sqlglot>=25.0
+promql-parser==0.12.0

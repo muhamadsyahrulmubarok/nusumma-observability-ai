@@ -23,6 +23,10 @@ class StreamSchema:
     name: str
     stream_type: str
     fields: dict[str, str] = field(default_factory=dict)
+    # Metrics streams only: counter, gauge, histogram, summary, ... (from OpenObserve metadata).
+    metric_type: str | None = None
+    description: str | None = None
+    unit: str | None = None
 
     def to_prompt(self, max_fields: int) -> dict[str, Any]:
         names = sorted(self.fields)
@@ -37,6 +41,12 @@ class StreamSchema:
         }
         if len(names) > max_fields:
             out["fields_omitted"] = len(names) - max_fields
+        if self.metric_type:
+            out["metric_type"] = self.metric_type
+        if self.description and self.description != self.name:
+            out["description"] = self.description[:200]
+        if self.unit:
+            out["unit"] = self.unit
         return out
 
 
@@ -46,6 +56,7 @@ class SchemaRegistry:
         self._authorizer = authorizer
         self._ttl = ttl_seconds
         self._streams: dict[tuple[str, str], tuple[float, list[str]]] = {}
+        self._meta: dict[tuple[str, str, str], dict[str, str]] = {}
         self._schemas: dict[tuple[str, str, str], tuple[float, StreamSchema]] = {}
         self._lock = asyncio.Lock()
 
@@ -55,6 +66,7 @@ class SchemaRegistry:
     def invalidate(self) -> None:
         self._streams.clear()
         self._schemas.clear()
+        self._meta.clear()
 
     async def _stream_names(self, org: str, stream_type: str) -> list[str]:
         key = (org, stream_type)
@@ -63,6 +75,14 @@ class SchemaRegistry:
             return cached[1]
         streams = await self._client.list_streams(org, stream_type)
         names = sorted({str(s["name"]) for s in streams})
+        for s in streams:
+            meta = s.get("metrics_meta")
+            if isinstance(meta, dict):
+                self._meta[(org, stream_type, str(s["name"]))] = {
+                    "metric_type": str(meta.get("metric_type") or "").lower() or None,
+                    "description": str(meta.get("help") or "") or None,
+                    "unit": str(meta.get("unit") or "") or None,
+                }
         self._streams[key] = (time.monotonic(), names)
         return names
 
@@ -85,6 +105,12 @@ class SchemaRegistry:
         if cached and self._fresh(cached[0]):
             return cached[1]
         fields = await self._client.get_schema(org, stream_type, stream)
-        schema = StreamSchema(stream, stream_type, {f["name"]: f["type"] for f in fields})
+        if (org, stream_type) not in self._streams:
+            await self._stream_names(org, stream_type)  # loads metric metadata
+        meta = self._meta.get(key, {})
+        schema = StreamSchema(
+            stream, stream_type, {f["name"]: f["type"] for f in fields},
+            metric_type=meta.get("metric_type"), description=meta.get("description"), unit=meta.get("unit"),
+        )
         self._schemas[key] = (time.monotonic(), schema)
         return schema

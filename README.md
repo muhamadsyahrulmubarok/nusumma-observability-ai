@@ -10,9 +10,9 @@ This repository delivers the first milestones of the technical architecture docu
 | **M2 – Multi-LLM providers** | ✅ Done: Gemini / OpenAI (+ compatible gateways such as 9router) / Claude / Ollama adapters, admin default switch, health test, retry/timeout |
 | Standalone UI (validation before the fork) | ✅ Done: chat, SSE progress, query preview + copy, table, chart, history |
 | Security baseline (part of M6) | ✅ Done: authN, per-stream authZ, parser-based guard, redaction, rate limit, audit, retention |
-| M3 – Metrics & traces | ◐ Partial: the planner and guard already accept `metrics`/`traces` streams through SQL. PromQL and trace-specific APIs are not built yet |
+| **M3 – Metrics & traces** | ✅ Done: PromQL adapter (structured plan + parser-based guard), trace reconstruction by `trace_id`, telemetry-aware planning, up to 3 queries per question, normalized results, deterministic correlation (services, hosts, trace ids, peak times), explicit missing-telemetry reporting. Verified against mocks; still to be checked on real data |
 | **M4 – Embedded panel in an OpenObserve fork** | ✅ Built (repo `openobserve-ai`, auth mode `openobserve`); tested against a mock OpenObserve, still to be verified on a real v1.1.2 |
-| M5 – Multi-query investigation | ⏳ |
+| M5 – Advanced investigation | ⏳ Iterative, multi-step investigations on top of the M3 multi-query foundation |
 
 ## How a question is answered
 
@@ -20,11 +20,14 @@ This repository delivers the first milestones of the technical architecture docu
 question ─► authN (token / trusted proxy header)
          ─► authZ: user's orgs + stream allowlist (config, server-side)
          ─► schema discovery (only authorized streams; cached, TTL)
-         ─► LLM → structured JSON QueryPlan        (never raw SQL)
-         ─► compile plan → SQL against the real schema (unknown field ⇒ repair loop)
-         ─► QueryGuard (sqlglot parse: single SELECT, allowlisted tables, LIMIT)
-         ─► OpenObserve /_search with explicit start/end time (service identity)
-         ─► redact + minimize rows (≤50 rows, truncated values)
+         ─► LLM → structured JSON investigation: 1–3 sub-queries   (never raw SQL/PromQL)
+               logs: sql · metrics: promql · traces: sql or trace (one trace_id)
+         ─► compile each against the real schema/labels (unknown name ⇒ repair loop)
+         ─► guard each: QueryGuard (sqlglot) or PromQLGuard (promql-parser)
+         ─► OpenObserve /_search or /prometheus/api/v1/query[_range], in parallel,
+             with explicit time bounds (service identity)
+         ─► normalize (series summaries, trace tree) + correlate across results
+         ─► redact + minimize rows (≤50 rows in total, truncated values)
          ─► LLM analysis → observations / interpretations / recommendations / limitations
          ─► response + audit event + conversation record
 ```
@@ -33,6 +36,9 @@ Key rules from the design:
 
 - The LLM only proposes a **plan**. The backend compiles that plan into SQL itself: every identifier is quoted, every literal escaped, and every field is checked against the discovered schema.
 - The **QueryGuard** also checks raw SQL sent to `/query/preview`. It parses the query instead of matching keywords. It rejects DML/DDL, multiple statements, UNION, CTEs, `SELECT INTO`, table functions, schema-qualified tables, and any stream outside the user's allowlist. It adds or lowers `LIMIT`.
+- **PromQL is built, not written.** The planner fills a structured spec (metric, label matchers, range function, window, aggregation, `by`, quantile, topk); labels are checked against the metric stream's schema and values are escaped. The **PromQLGuard** parses the result again and requires every selector to name exactly one authorized metric (no `__name__` regex, no `@` modifier, no `or` matchers, windows/offsets within the maximum range). In OpenObserve each metric is its own stream, so metric names are checked against the same stream allowlist as SQL.
+- **Traces** are queried with SQL for aggregations (slowest operations, error counts) or reconstructed by `trace_id` (the same query the OpenObserve trace view uses), giving a span tree with depths, offsets, error spans and slowest spans.
+- **Correlation is computed, not guessed.** When a question runs several queries, the backend lists the services, hosts and trace ids that appear in more than one result and the peak time of each. The analyst is told to relate results only through that evidence, and every signal that returned no data, failed, or does not exist is listed under limitations.
 - The **time range** is passed only as `start_time`/`end_time` to the API, with a configurable maximum span (7 days by default).
 - **Telemetry is masked before it leaves the server.** Sensitive field names (password, token, NIK, KTP, card, account number, …) are masked whole. Values are scanned for JWTs, bearer tokens, `key=value` secrets, emails, Indonesian phone numbers, 16-digit NIKs, and Luhn-valid card numbers.
 - **Empty results** get a fixed answer without an LLM call. Truncated or masked data is always listed under limitations.
@@ -47,10 +53,11 @@ backend/app/
   api/                   chat (+SSE), conversations, query preview/execute, admin, health
   agents/                orchestrator, planner (plan + repair loop), analyst
   providers/             base (retry/timeout/sanitize), gemini, openai, claude, ollama, router
-  tools/                 openobserve_client, schema_discovery, compiler, time_range
+  tools/                 openobserve_client, schema_discovery, compiler (SQL), promql (compiler + guard),
+                         results (series/trace normalization, correlation), time_range
   security/              authentication, authorization, query_guard, redaction, rate_limit
   storage/               SQLite: conversations, audit, previews, settings
-backend/tests/           99 tests (guard, compiler, redaction, authz, providers, API e2e)
+backend/tests/           127 tests (guards, compilers, redaction, authz, providers, M3, API e2e)
 backend/scripts/         hash_token.py, check_openobserve.py (pre-M1 environment checks)
 frontend/                standalone UI (vanilla JS, no build step)
 config/config.example.yaml
@@ -86,7 +93,7 @@ Put the printed `token_sha256` into `.env` (`PILOT_TOKEN_SHA256_1`). Then fill i
 Check the real OpenObserve before anything else (architecture §16, steps 1–3):
 
 ```bash
-set -a; . ../.env; set +a; OBS_AI_CONFIG=../config/config.yaml .venv/bin/python scripts/check_openobserve.py --org default --stream <log_stream>
+set -a; . ../.env; set +a; OBS_AI_CONFIG=../config/config.yaml .venv/bin/python scripts/check_openobserve.py --org default --stream <log_stream> --metric <metric_stream> --traces <traces_stream>
 ```
 
 Run:
@@ -148,11 +155,14 @@ The code follows the OpenObserve API as documented. Confirm each item on the rea
 2. The SQL functions used by the compiler work: `histogram(_timestamp, '5 minute')`, `approx_percentile_cont(col, 0.95)`, `count(DISTINCT col)`, `LIKE`.
 3. The guard regenerates SQL in the `postgres` dialect (functions come out in UPPERCASE, quoted identifiers are kept). Check that OpenObserve accepts it, or change `query.sql_dialect`.
 4. The service account has read-only roles in the organizations it needs.
+5. PromQL: `/api/{org}/prometheus/api/v1/query_range` answers for the service account, and `metrics_meta.metric_type` is set for your metrics (it drives `rate()` vs. gauges vs. `histogram_quantile`). Run the script with `--metric`.
+6. Traces: the traces stream has `trace_id`, `span_id`, `reference_parent_span_id`, `service_name`, `operation_name`, `start_time`/`end_time` (ns), `duration` (µs) and `span_status`. Run the script with `--traces`.
 
 ## Known limitations / next steps
 
-- One query per question for now. Multi-query correlation is M5.
-- PromQL and trace-specific APIs are not built yet (M3).
+- Up to 3 queries per question (`query.max_queries_per_question`); queries do not yet feed each other (e.g. "take the slowest trace id, then fetch that trace" needs two questions). That iterative loop is M5.
+- PromQL and trace handling follow the OpenObserve v1.1.2 source and are tested against mocks. Verify on real data: metric labels, `metrics_meta` types, the trace field names (`duration` in microseconds, `start_time` in nanoseconds) and the PromQL functions you rely on.
+- `/query/preview` accepts raw SQL only; PromQL is produced through questions.
 - Result rows are not stored in conversation history (data minimization). The UI says to re-run the question to see them.
 - The rate limiter runs in memory, so it only works for a single instance. Use Redis or the proxy when you scale out.
 - The MVP storage is SQLite. Port `storage/` to PostgreSQL if you need multiple instances or larger volumes.
