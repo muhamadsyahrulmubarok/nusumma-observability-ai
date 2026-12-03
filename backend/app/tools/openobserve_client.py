@@ -67,7 +67,7 @@ class OpenObserveClient:
             timeout=settings.timeout_seconds,
             verify=settings.verify_tls,
             transport=transport,
-            headers={"User-Agent": "nusumma-observability-ai/0.1"},
+            headers={"User-Agent": "observability-ai/0.1"},
         )
 
     async def aclose(self) -> None:

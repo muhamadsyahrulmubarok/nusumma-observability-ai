@@ -1,6 +1,6 @@
 """Application settings.
 
-Settings are loaded from a YAML file (``NUSUMMA_AI_CONFIG``, default
+Settings are loaded from a YAML file (``OBS_AI_CONFIG``, default
 ``config/config.yaml``). ``${VAR}`` and ``${VAR:-default}`` placeholders are
 expanded from the environment so secrets never have to live in the file.
 """
@@ -142,7 +142,7 @@ class OpenObserveAuthSettings(BaseModel):
     # Groups given to every verified OpenObserve user, e.g. a read-everything-in-my-orgs group.
     default_groups: list[str] = Field(default_factory=list)
     # Custom header required on non-GET requests (CSRF protection for cookie auth).
-    csrf_header: str = "X-Nusumma-Client"
+    csrf_header: str = "X-Obs-AI-Client"
 
 
 class AuthSettings(BaseModel):
@@ -176,7 +176,7 @@ class RateLimitSettings(BaseModel):
 
 
 class StorageSettings(BaseModel):
-    sqlite_path: str = "data/nusumma_ai.db"
+    sqlite_path: str = "data/observability_ai.db"
     conversation_retention_days: int = 30
     audit_retention_days: int = 365
     # When false, the audit store keeps only a hash of the question.
@@ -196,7 +196,7 @@ class Settings(BaseModel):
 
 
 def load_settings(path: str | os.PathLike[str] | None = None) -> Settings:
-    config_path = Path(path or os.environ.get("NUSUMMA_AI_CONFIG", "config/config.yaml"))
+    config_path = Path(path or os.environ.get("OBS_AI_CONFIG", "config/config.yaml"))
     if not config_path.exists():
         raise FileNotFoundError(
             f"Config file not found: {config_path}. Copy config/config.example.yaml and adjust it."

@@ -12,7 +12,7 @@ from app.main import create_app
 from app.security.authorization import Authorizer
 from tests.conftest import ANALYSIS, SLOWEST_PLAN, make_settings
 
-CSRF = {"X-Nusumma-Client": "openobserve-web"}
+CSRF = {"X-Obs-AI-Client": "openobserve-web"}
 
 
 def session_cookie(email: str, password: str = "pw") -> str:
@@ -91,7 +91,7 @@ def test_session_verification_is_cached(oo_client):
 def test_post_requires_csrf_header(oo_client, llm):
     oo_client.cookies.set("auth_tokens", GOOD)
     r = oo_client.post("/api/v1/chat", json={"message": "hi"})
-    assert r.status_code == 401 and "X-Nusumma-Client" in r.json()["detail"]
+    assert r.status_code == 401 and "X-Obs-AI-Client" in r.json()["detail"]
     llm.planner = [SLOWEST_PLAN]
     llm.analyst = [ANALYSIS]
     r = oo_client.post("/api/v1/chat", json={"message": "slowest?"}, headers=CSRF)

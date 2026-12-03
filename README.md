@@ -1,4 +1,4 @@
-# Nusumma Observability AI
+# Observability AI
 
 An AI layer for **OpenObserve Community Edition**. People ask questions in plain language. The service finds the telemetry schemas each user is allowed to see, builds and validates a query, runs it through the OpenObserve API, and explains the results. Every factual statement in an answer comes from the rows the query returned.
 
@@ -86,13 +86,13 @@ Put the printed `token_sha256` into `.env` (`PILOT_TOKEN_SHA256_1`). Then fill i
 Check the real OpenObserve before anything else (architecture §16, steps 1–3):
 
 ```bash
-set -a; . ../.env; set +a; NUSUMMA_AI_CONFIG=../config/config.yaml .venv/bin/python scripts/check_openobserve.py --org default --stream <log_stream>
+set -a; . ../.env; set +a; OBS_AI_CONFIG=../config/config.yaml .venv/bin/python scripts/check_openobserve.py --org default --stream <log_stream>
 ```
 
 Run:
 
 ```bash
-set -a; . ../.env; set +a; NUSUMMA_AI_CONFIG=../config/config.yaml .venv/bin/uvicorn app.main:app_factory --factory --host 127.0.0.1 --port 8090
+set -a; . ../.env; set +a; OBS_AI_CONFIG=../config/config.yaml .venv/bin/uvicorn app.main:app_factory --factory --host 127.0.0.1 --port 8090
 ```
 
 Open `http://127.0.0.1:8090/ui/` and sign in with the token.
@@ -122,8 +122,8 @@ docker compose up -d --build
 ## Authentication modes
 
 - **`token`** (pilot): `Authorization: Bearer <token>`. Only SHA-256 digests are stored in the config.
-- **`trusted_header`** (production with SSO/LDAP): Apache authenticates the user, then forwards `X-Remote-User`, `X-Remote-Groups` and a shared secret. See `deploy/apache/nusumma-ai.conf`. In this mode the backend port must not be reachable except through Apache. Compose binds it to `127.0.0.1`.
-- **`openobserve`** (panel inside the OpenObserve UI): the browser sends the user's OpenObserve session cookie (`auth_tokens`) to `/ai-api/` on the same origin. The backend verifies it by calling OpenObserve's `GET /api/organizations` as the user, and caches the result for `cache_ttl_seconds`. The user can only query organizations they belong to in OpenObserve; the groups in `auth.openobserve.default_groups` can narrow that further but never widen it. Non-GET requests must carry the `X-Nusumma-Client` header, which blocks cross-site request forgery. Searches still use the service account, never the user's credentials. The patched UI lives in the private repository `openobserve-nusumma` (see `nusumma/README.md` there).
+- **`trusted_header`** (production with SSO/LDAP): Apache authenticates the user, then forwards `X-Remote-User`, `X-Remote-Groups` and a shared secret. See `deploy/apache/observability-ai.conf`. In this mode the backend port must not be reachable except through Apache. Compose binds it to `127.0.0.1`.
+- **`openobserve`** (panel inside the OpenObserve UI): the browser sends the user's OpenObserve session cookie (`auth_tokens`) to `/ai-api/` on the same origin. The backend verifies it by calling OpenObserve's `GET /api/organizations` as the user, and caches the result for `cache_ttl_seconds`. The user can only query organizations they belong to in OpenObserve; the groups in `auth.openobserve.default_groups` can narrow that further but never widen it. Non-GET requests must carry the `X-Obs-AI-Client` header, which blocks cross-site request forgery. Searches still use the service account, never the user's credentials. The patched UI lives in the private repository `openobserve-ai` (see `observability-ai/README.md` there).
 
 ## Must be verified against the deployed OpenObserve (§15)
 
@@ -141,4 +141,4 @@ The code follows the OpenObserve API as documented. Confirm each item on the rea
 - Result rows are not stored in conversation history (data minimization). The UI says to re-run the question to see them.
 - The rate limiter runs in memory, so it only works for a single instance. Use Redis or the proxy when you scale out.
 - The MVP storage is SQLite. Port `storage/` to PostgreSQL if you need multiple instances or larger volumes.
-- Next: run the 5 MVP evaluation scenarios (§13) against real data with the chosen provider, then deploy the OpenObserve UI panel (`openobserve-nusumma`, auth mode `openobserve`).
+- Next: run the 5 MVP evaluation scenarios (§13) against real data with the chosen provider, then deploy the OpenObserve UI panel (`openobserve-ai`, auth mode `openobserve`).

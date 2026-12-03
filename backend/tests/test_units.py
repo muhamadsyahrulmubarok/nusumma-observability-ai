@@ -56,7 +56,7 @@ def redactor() -> Redactor:
 
 def test_redacts_sensitive_fields_and_values(redactor):
     rows = [{
-        "user_email": "budi@banknusumma.co.id",
+        "user_email": "budi@example.com",
         "password": "hunter2",
         "message": "login ok for siti@example.com token=abc123def Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig_abcdef",
         "nik_info": "NIK 3171234567890001",

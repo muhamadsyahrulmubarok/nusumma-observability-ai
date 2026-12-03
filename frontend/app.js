@@ -1,12 +1,12 @@
-// Nusumma Observability AI — standalone UI.
+// Observability AI — standalone UI.
 // No framework, no build step. All server data is rendered with textContent.
 "use strict";
 
-const API = new URL(window.NUSUMMA_API_BASE || "../api/v1/", document.baseURI);
+const API = new URL(window.OBS_AI_API_BASE || "../api/v1/", document.baseURI);
 const $ = (id) => document.getElementById(id);
 
 const state = {
-  token: safeGet("nusumma.token"),
+  token: safeGet("obs-ai.token"),
   me: null,
   conversationId: null,
   busy: false,
@@ -50,7 +50,7 @@ class ApiError extends Error {
 }
 
 function headers(json = true) {
-  const h = { "X-Nusumma-Client": "standalone-ui" };
+  const h = { "X-Obs-AI-Client": "standalone-ui" };
   if (json) h["Content-Type"] = "application/json";
   if (state.token) h["Authorization"] = `Bearer ${state.token}`;
   return h;
@@ -422,7 +422,7 @@ function init() {
   $("org").addEventListener("change", () => { newConversation(); loadStreams(); });
   $("menu-btn").addEventListener("click", () => $("sidebar").classList.toggle("open"));
   $("signout").addEventListener("click", () => {
-    state.token = null; safeSet("nusumma.token", null);
+    state.token = null; safeSet("obs-ai.token", null);
     state.me = null; newConversation(); promptLogin();
   });
   $("login-form").addEventListener("submit", async (e) => {
@@ -431,7 +431,7 @@ function init() {
     $("login-error").textContent = "";
     try {
       if (await loadMe()) {
-        safeSet("nusumma.token", state.token);
+        safeSet("obs-ai.token", state.token);
         $("token").value = "";
         $("login").close();
       } else {

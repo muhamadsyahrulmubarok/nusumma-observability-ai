@@ -11,8 +11,8 @@ from app.providers.base import LLMMessage, LLMResponse, parse_json_object
 from app.providers.router import ProviderRouter
 
 ANALYST_SYSTEM = """\
-You are the result analyst of Nusumma Observability AI. You explain telemetry \
-query results to engineers at a bank.
+You are the result analyst of Observability AI. You explain telemetry \
+query results to engineers.
 
 Rules:
 - Base every factual statement ONLY on "result_rows" and "result_metadata". \

@@ -1,4 +1,4 @@
-"""FastAPI application factory for Nusumma Observability AI."""
+"""FastAPI application factory for Observability AI."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ from app.tools.compiler import PlanCompiler
 from app.tools.openobserve_client import OpenObserveClient
 from app.tools.schema_discovery import SchemaRegistry
 
-log = logging.getLogger("nusumma")
+log = logging.getLogger("obs_ai")
 
 
 def build_container(
@@ -113,7 +113,7 @@ def create_app(
 
     docs = settings.server.expose_api_docs
     app = FastAPI(
-        title="Nusumma Observability AI",
+        title="Observability AI",
         version="0.1.0",
         root_path=settings.server.root_path,
         lifespan=lifespan,

@@ -5,11 +5,11 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    image: nusumma-observability-ai:0.1.0
+    image: observability-ai:0.1.0
     restart: unless-stopped
     env_file: .env
     environment:
-      NUSUMMA_AI_CONFIG: /srv/config/config.yaml
+      OBS_AI_CONFIG: /srv/config/config.yaml
       LOG_LEVEL: INFO
     volumes:
       - ./config/config.yaml:/srv/config/config.yaml:ro

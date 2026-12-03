@@ -1,4 +1,4 @@
-# Nusumma Observability AI — example configuration.
+# Observability AI — example configuration.
 # Copy to config/config.yaml and adjust. ${VAR} / ${VAR:-default} are read from
 # the environment, so secrets stay in .env or the secret manager, never here.
 
@@ -71,7 +71,7 @@ auth:
   mode: token
   tokens:
     # Generate with: python scripts/hash_token.py
-    - user_id: syahrul
+    - user_id: alice
       token_sha256: ${PILOT_TOKEN_SHA256_1}
       groups: [sre, ai-admin]
   openobserve:
@@ -79,7 +79,7 @@ auth:
     accept_authorization_header: true
     cache_ttl_seconds: 60
     default_groups: [openobserve-users]   # every verified OpenObserve user
-    csrf_header: X-Nusumma-Client
+    csrf_header: X-Obs-AI-Client
   trusted_header:
     user_header: X-Remote-User
     groups_header: X-Remote-Groups
@@ -89,7 +89,7 @@ auth:
 authorization:
   groups:
     # Used with auth.mode=openobserve: "*" = every org the user belongs to in OpenObserve.
-    # Narrow the stream patterns to what your bank policy allows.
+    # Narrow the stream patterns to what your data policy allows.
     openobserve-users:
       organizations:
         "*":
@@ -113,14 +113,14 @@ authorization:
     ai-admin:
       admin: true          # manage providers / read audit; grants NO telemetry access by itself
   users: {}                # optional extra groups per user id (email in openobserve mode)
-  #  syahrul@banknusumma.co.id: [sre, ai-admin]
+  #  alice@example.com: [sre, ai-admin]
 
 rate_limit:
   per_user_per_minute: 20
   per_org_per_minute: 120
 
 storage:
-  sqlite_path: data/nusumma_ai.db
+  sqlite_path: data/observability_ai.db
   conversation_retention_days: 30
   audit_retention_days: 365
   store_question_text: true

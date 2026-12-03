@@ -40,7 +40,7 @@ from app.tools.openobserve_client import OpenObserveClient, OpenObserveError, Se
 from app.tools.schema_discovery import SchemaRegistry, StreamSchema
 from app.tools.time_range import TimeRangeError, resolve_time_range
 
-log = logging.getLogger("nusumma.orchestrator")
+log = logging.getLogger("obs_ai.orchestrator")
 
 Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
 

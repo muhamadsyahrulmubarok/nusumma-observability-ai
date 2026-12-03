@@ -16,7 +16,7 @@ from typing import Any
 
 from app.storage.db import Database
 
-log = logging.getLogger("nusumma.audit")
+log = logging.getLogger("obs_ai.audit")
 
 
 def sha256(text: str | None) -> str | None:

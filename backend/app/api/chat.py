@@ -15,7 +15,7 @@ from app.schemas.api import ChatRequest, ChatResponse
 from app.security.authorization import Principal
 
 router = APIRouter(prefix="/api/v1", tags=["chat"])
-log = logging.getLogger("nusumma.api")
+log = logging.getLogger("obs_ai.api")
 
 
 @router.post("/chat", response_model=ChatResponse)

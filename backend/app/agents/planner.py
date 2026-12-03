@@ -16,7 +16,7 @@ from app.tools.schema_discovery import StreamSchema
 T = TypeVar("T")
 
 PLANNER_SYSTEM = """\
-You are the query planner of Nusumma Observability AI, an assistant for an \
+You are the query planner of Observability AI, an assistant for an \
 OpenObserve telemetry platform (logs, metrics, traces).
 
 Turn the user's question into ONE structured query plan as a JSON object. \
