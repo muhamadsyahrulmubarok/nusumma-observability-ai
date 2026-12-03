@@ -21,7 +21,7 @@ class GeminiProvider(HTTPProvider):
         generation: dict = {"maxOutputTokens": self.settings.max_output_tokens}
         if self.settings.temperature is not None:
             generation["temperature"] = self.settings.temperature
-        if json_mode:
+        if json_mode and self.settings.json_mode:
             generation["responseMimeType"] = "application/json"
         body = {
             "systemInstruction": {"parts": [{"text": system}]},

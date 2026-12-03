@@ -17,7 +17,7 @@ class ClaudeProvider(HTTPProvider):
         self, system: str, messages: list[LLMMessage], json_mode: bool = True
     ) -> LLMResponse:
         base = (self.settings.base_url or DEFAULT_BASE_URL).rstrip("/")
-        if json_mode:
+        if json_mode and self.settings.json_mode:
             system += "\n\nRespond with a single JSON object only, with no surrounding text."
         body: dict = {
             "model": self.model,

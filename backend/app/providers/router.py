@@ -52,12 +52,17 @@ class ProviderRouter:
         for name, cfg in configs.items():
             if not cfg.enabled:
                 continue
-            cls = PROVIDER_CLASSES.get(name)
+            kind = cfg.type or name
+            cls = PROVIDER_CLASSES.get(kind)
             if cls is None:
-                raise ValueError(f"Unknown provider '{name}'. Known: {sorted(PROVIDER_CLASSES)}")
-            if name != "ollama" and not cfg.api_key and not cfg.base_url:
+                raise ValueError(
+                    f"Unknown provider '{name}'. Set 'type' to one of {sorted(PROVIDER_CLASSES)}."
+                )
+            if kind != "ollama" and not cfg.api_key and not cfg.base_url:
                 raise ValueError(f"Provider '{name}' is enabled but has no API key configured.")
-            built[name] = cls(cfg, transport=transport)
+            provider = cls(cfg, transport=transport)
+            provider.name = name  # audit and UI show the configured entry name
+            built[name] = provider
         return built
 
     async def aclose(self) -> None:

@@ -40,6 +40,19 @@ ai:
       enabled: false
       base_url: http://127.0.0.1:11434
       model: ${OLLAMA_MODEL}
+    # Any OpenAI-compatible gateway can be added under its own name with
+    # `type: openai`. Example: 9router (https://github.com/decolua/9router).
+    # Create the key in the 9router dashboard; list model IDs with
+    #   curl http://127.0.0.1:20128/v1/models
+    # then set ai.default_provider: 9router to use it.
+    9router:
+      enabled: false
+      type: openai
+      base_url: ${NINEROUTER_BASE_URL:-http://127.0.0.1:20128/v1}
+      api_key: ${NINEROUTER_API_KEY}
+      model: ${NINEROUTER_MODEL}
+      json_mode: false       # some upstream models reject response_format
+      timeout_seconds: 120   # a gateway may fall back across accounts/models
   routing:
     query_planning: default
     result_analysis: default

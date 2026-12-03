@@ -141,3 +141,32 @@ def test_router_requires_key():
     with pytest.raises(ValueError, match="no API key"):
         ProviderRouter(AISettings(providers={"gemini": ProviderSettings(enabled=True, model="m")}),
                        lambda k: None, lambda k, v: None)
+
+
+async def test_openai_compatible_gateway_entry():
+    """A named entry (e.g. 9router) reuses the OpenAI adapter next to a real openai entry."""
+    seen = []
+    settings = AISettings(default_provider="9router", providers={
+        "9router": ProviderSettings(enabled=True, type="openai", model="cc/claude-sonnet",
+                                    api_key=KEY, base_url="http://127.0.0.1:20128/v1", json_mode=False),
+        "openai": cfg(),
+    })
+    router = ProviderRouter(settings, lambda k: None, lambda k, v: None, transport=transport([(200, {
+        "choices": [{"message": {"content": 'Sure: {"a": 1}'}}], "model": "cc/claude-sonnet",
+    })], seen))
+    assert router.enabled == ["9router", "openai"]
+    p = router.for_task("query_planning")
+    r = await p.generate("sys", MSGS)
+    assert r.provider == "9router" and parse_json_object(r.text) == {"a": 1}
+    req = seen[0]
+    assert str(req.url) == "http://127.0.0.1:20128/v1/chat/completions"
+    body = json.loads(req.content)
+    assert body["model"] == "cc/claude-sonnet" and "max_tokens" in body
+    assert "max_completion_tokens" not in body and "response_format" not in body
+    await router.aclose()
+
+
+def test_router_rejects_unknown_type():
+    with pytest.raises(ValueError, match="Set 'type'"):
+        ProviderRouter(AISettings(providers={"9router": ProviderSettings(enabled=True, model="m", api_key="k")}),
+                       lambda k: None, lambda k, v: None)

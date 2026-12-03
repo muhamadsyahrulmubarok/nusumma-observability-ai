@@ -1,6 +1,7 @@
 """OpenAI adapter (Chat Completions API).
 
-Also works with OpenAI-compatible servers (e.g. vLLM) by setting ``base_url``.
+Also works with OpenAI-compatible servers and gateways (vLLM, 9router, LiteLLM,
+OpenRouter, ...) by setting ``base_url``.
 """
 
 from __future__ import annotations
@@ -23,11 +24,13 @@ class OpenAIProvider(HTTPProvider):
             "model": self.model,
             "messages": [{"role": "system", "content": system}]
             + [{"role": m.role, "content": m.content} for m in messages],
-            "max_completion_tokens": self.settings.max_output_tokens,
         }
+        # Compatible servers widely accept only the older max_tokens name.
+        token_key = "max_tokens" if self.settings.base_url else "max_completion_tokens"
+        body[token_key] = self.settings.max_output_tokens
         if self.settings.temperature is not None:
             body["temperature"] = self.settings.temperature
-        if json_mode:
+        if json_mode and self.settings.json_mode:
             body["response_format"] = {"type": "json_object"}
         headers = {"Authorization": f"Bearer {self.settings.api_key}"} if self.settings.api_key else {}
         t0 = time.monotonic()

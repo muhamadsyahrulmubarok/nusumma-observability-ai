@@ -7,7 +7,7 @@ This repository delivers the first milestones of the technical architecture docu
 | Milestone | Status |
 |---|---|
 | **M1 – AI Query Engine (logs)** | ✅ Done: schema discovery, structured plans, compiler, query guard, execution, evidence-based analysis |
-| **M2 – Multi-LLM providers** | ✅ Done: Gemini / OpenAI (+ compatible) / Claude / Ollama adapters, admin default switch, health test, retry/timeout |
+| **M2 – Multi-LLM providers** | ✅ Done: Gemini / OpenAI (+ compatible gateways such as 9router) / Claude / Ollama adapters, admin default switch, health test, retry/timeout |
 | Standalone UI (validation before the fork) | ✅ Done: chat, SSE progress, query preview + copy, table, chart, history |
 | Security baseline (part of M6) | ✅ Done: authN, per-stream authZ, parser-based guard, redaction, rate limit, audit, retention |
 | M3 – Metrics & traces | ◐ Partial: the planner and guard already accept `metrics`/`traces` streams through SQL. PromQL and trace-specific APIs are not built yet |
@@ -50,7 +50,7 @@ backend/app/
   tools/                 openobserve_client, schema_discovery, compiler, time_range
   security/              authentication, authorization, query_guard, redaction, rate_limit
   storage/               SQLite: conversations, audit, previews, settings
-backend/tests/           89 tests (guard, compiler, redaction, authz, providers, API e2e)
+backend/tests/           99 tests (guard, compiler, redaction, authz, providers, API e2e)
 backend/scripts/         hash_token.py, check_openobserve.py (pre-M1 environment checks)
 frontend/                standalone UI (vanilla JS, no build step)
 config/config.example.yaml
@@ -102,6 +102,21 @@ With Docker (from the repository root, after creating `config/config.yaml` and `
 ```bash
 docker compose up -d --build
 ```
+
+## Using an OpenAI-compatible gateway (9router, LiteLLM, OpenRouter, vLLM)
+
+Add an entry under `ai.providers` with any name and `type: openai`. It sits next to the built-in providers, and the name you choose is what the admin API and the audit log show. The example config has a disabled `9router` entry:
+
+1. Start 9router and create an API key in its dashboard (`http://127.0.0.1:20128/dashboard`).
+2. Pick a model ID from `curl http://127.0.0.1:20128/v1/models` (a combo name also works).
+3. In `.env`, set `NINEROUTER_API_KEY` and `NINEROUTER_MODEL` (and `NINEROUTER_BASE_URL` if 9router runs elsewhere).
+4. In `config.yaml`, set `ai.providers.9router.enabled: true` and `ai.default_provider: 9router`, or switch it at runtime with `PUT /api/v1/providers/default`.
+5. Check it with `POST /api/v1/providers/9router/test`.
+
+Notes:
+
+- For a custom `base_url` the adapter sends `max_tokens`, the name compatible servers accept. `json_mode: false` stops it from sending `response_format`, which some upstream models reject; replies are still parsed when a model wraps the JSON in prose or code fences.
+- **Data governance:** masked query results go to whatever upstream model the gateway routes to, including its fallbacks. Configure the gateway so it only uses providers and accounts the organization has approved, and keep its API key requirement on.
 
 ## API
 

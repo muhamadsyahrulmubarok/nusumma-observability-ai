@@ -26,7 +26,7 @@ class OllamaProvider(HTTPProvider):
             + [{"role": m.role, "content": m.content} for m in messages],
             "options": options,
         }
-        if json_mode:
+        if json_mode and self.settings.json_mode:
             body["format"] = "json"
         t0 = time.monotonic()
         data = await self._post(f"{base}/api/chat", body, {})

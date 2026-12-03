@@ -54,6 +54,9 @@ class OpenObserveSettings(BaseModel):
 
 class ProviderSettings(BaseModel):
     enabled: bool = False
+    # Adapter to use; defaults to the entry's name. Lets e.g. a "9router" entry
+    # reuse the OpenAI-compatible adapter alongside a real "openai" entry.
+    type: Literal["gemini", "openai", "claude", "ollama"] | None = None
     model: str = ""
     api_key: str = ""
     base_url: str | None = None
@@ -61,6 +64,9 @@ class ProviderSettings(BaseModel):
     max_retries: int = 2
     temperature: float | None = 0.0
     max_output_tokens: int = 4096
+    # Send the provider's native JSON-output flag. Turn off for gateways whose
+    # upstream models reject it; replies are still parsed leniently.
+    json_mode: bool = True
 
 
 class RoutingSettings(BaseModel):
