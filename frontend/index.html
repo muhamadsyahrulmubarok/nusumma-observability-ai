@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nusumma Observability AI</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <span class="brand-mark">N</span>
+        <div>
+          <div class="brand-name">Nusumma</div>
+          <div class="brand-sub">Observability AI</div>
+        </div>
+      </div>
+      <button class="btn btn-primary" id="new-conv" type="button">+ New conversation</button>
+      <div class="side-label">History</div>
+      <ul class="conv-list" id="conv-list"></ul>
+      <div class="side-footer">
+        <div id="whoami" class="muted"></div>
+        <button class="btn btn-link" id="signout" type="button">Sign out</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="toolbar">
+        <button class="btn btn-ghost menu-btn" id="menu-btn" type="button" aria-label="Toggle history">☰</button>
+        <label>Organization
+          <select id="org"></select>
+        </label>
+        <label>Stream
+          <select id="stream"><option value="">Auto-detect</option></select>
+        </label>
+        <label>Time range
+          <select id="time-range">
+            <option value="">From question</option>
+            <option value="last_15_minutes">Last 15 minutes</option>
+            <option value="last_1_hours">Last 1 hour</option>
+            <option value="last_6_hours">Last 6 hours</option>
+            <option value="last_24_hours">Last 24 hours</option>
+            <option value="today">Today</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="last_7_days">Last 7 days</option>
+          </select>
+        </label>
+      </header>
+
+      <section class="messages" id="messages" aria-live="polite">
+        <div class="empty" id="empty">
+          <h1>Ask about your telemetry</h1>
+          <p class="muted">Answers are grounded in queries executed against OpenObserve. Every query is validated and shown.</p>
+          <div class="examples" id="examples">
+            <button type="button" class="chip">How many errors occurred in HRIS today?</button>
+            <button type="button" class="chip">Show the 10 latest NSGO errors</button>
+            <button type="button" class="chip">Show the 10 slowest HRIS endpoints during the last 24 hours</button>
+            <button type="button" class="chip">Why did HTTP 500 errors increase today?</button>
+          </div>
+        </div>
+      </section>
+
+      <form class="composer" id="composer">
+        <textarea id="input" rows="2" maxlength="4000" placeholder="Ask a question about logs, metrics or traces…" required></textarea>
+        <button class="btn btn-primary" id="send" type="submit">Send</button>
+      </form>
+    </main>
+  </div>
+
+  <dialog id="login">
+    <form method="dialog" id="login-form">
+      <h2>Sign in</h2>
+      <p class="muted">Enter your Nusumma AI access token. It is kept only for this browser tab.</p>
+      <input id="token" type="password" autocomplete="off" placeholder="Access token" required>
+      <p class="error" id="login-error"></p>
+      <button class="btn btn-primary" type="submit">Continue</button>
+    </form>
+  </dialog>
+
+  <template id="tpl-user">
+    <div class="msg msg-user"><div class="bubble"></div></div>
+  </template>
+</body>
+</html>

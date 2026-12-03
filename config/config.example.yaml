@@ -1,0 +1,109 @@
+# Nusumma Observability AI — example configuration.
+# Copy to config/config.yaml and adjust. ${VAR} / ${VAR:-default} are read from
+# the environment, so secrets stay in .env or the secret manager, never here.
+
+server:
+  serve_ui: true            # serve the standalone UI at /ui/
+  ui_dir: ../frontend       # relative to backend/
+  root_path: /ai-api        # prefix added by Apache (used for API docs only)
+  expose_api_docs: false    # set true only in non-production
+  cors_origins: []          # same-origin deployment needs no CORS
+
+openobserve:
+  base_url: ${OPENOBSERVE_URL:-http://127.0.0.1:5080}
+  # Dedicated least-privilege service identity — NOT the root/admin user.
+  username: ${OPENOBSERVE_SERVICE_USER}
+  password: ${OPENOBSERVE_SERVICE_PASSWORD}
+  verify_tls: true
+  timeout_seconds: 30
+  schema_cache_ttl_seconds: 300
+
+ai:
+  default_provider: gemini
+  max_plan_attempts: 2
+  history_turns: 4
+  providers:
+    gemini:
+      enabled: true
+      model: ${GEMINI_MODEL}
+      api_key: ${GEMINI_API_KEY}
+    openai:
+      enabled: false
+      model: ${OPENAI_MODEL}
+      api_key: ${OPENAI_API_KEY}
+      # base_url: http://127.0.0.1:8000/v1   # any OpenAI-compatible server (vLLM, ...)
+    claude:
+      enabled: false
+      model: ${CLAUDE_MODEL}
+      api_key: ${CLAUDE_API_KEY}
+    ollama:
+      enabled: false
+      base_url: http://127.0.0.1:11434
+      model: ${OLLAMA_MODEL}
+  routing:
+    query_planning: default
+    result_analysis: default
+
+query:
+  default_limit: 100
+  max_limit: 1000
+  default_time_range: last_1_hours
+  max_time_range_hours: 168      # 7 days
+  timezone: Asia/Jakarta
+  sql_dialect: postgres          # parser dialect closest to OpenObserve/DataFusion SQL
+  max_streams_in_prompt: 15
+  max_fields_per_stream: 200
+  preview_ttl_seconds: 900
+
+data_protection:
+  max_rows_to_llm: 50
+  max_value_chars: 500
+  max_rows_to_ui: 500
+  redact_ui_results: true
+  mask_ipv4: false
+  # sensitive_field_patterns: [...]   # override the built-in list if needed
+
+auth:
+  # token: Authorization: Bearer <token> (pilot). trusted_header: Apache SSO/LDAP in front.
+  mode: token
+  tokens:
+    # Generate with: python scripts/hash_token.py
+    - user_id: syahrul
+      token_sha256: ${PILOT_TOKEN_SHA256_1}
+      groups: [sre, ai-admin]
+  trusted_header:
+    user_header: X-Remote-User
+    groups_header: X-Remote-Groups
+    secret_header: X-Proxy-Secret
+    shared_secret: ${PROXY_SHARED_SECRET}
+
+authorization:
+  groups:
+    sre:
+      organizations:
+        default:
+          streams: ["*"]
+          stream_types: [logs, metrics, traces]
+    hris-team:
+      organizations:
+        default:
+          streams: ["hris_*"]
+          stream_types: [logs]
+    nsgo-team:
+      organizations:
+        default:
+          streams: ["nsgo_*"]
+          stream_types: [logs]
+    ai-admin:
+      admin: true          # manage providers / read audit; grants NO telemetry access by itself
+  users: {}                # optional extra groups per user id
+
+rate_limit:
+  per_user_per_minute: 20
+  per_org_per_minute: 120
+
+storage:
+  sqlite_path: data/nusumma_ai.db
+  conversation_retention_days: 30
+  audit_retention_days: 365
+  store_question_text: true

@@ -1,0 +1,36 @@
+# AI backend only. OpenObserve keeps running independently (its data volume and
+# lifecycle are untouched by this stack).
+services:
+  ai-backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: nusumma-observability-ai:0.1.0
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NUSUMMA_AI_CONFIG: /srv/config/config.yaml
+      LOG_LEVEL: INFO
+    volumes:
+      - ./config/config.yaml:/srv/config/config.yaml:ro
+      - ai-data:/srv/backend/data
+    # Bound to localhost only: Apache is the single public entry point.
+    ports:
+      - "127.0.0.1:8090:8090"
+    # Reach OpenObserve on the host (set OPENOBSERVE_URL=http://host.docker.internal:5080),
+    # or join OpenObserve's docker network instead.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  ai-data:
