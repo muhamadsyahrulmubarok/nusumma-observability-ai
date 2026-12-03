@@ -11,7 +11,7 @@ This repository delivers the first milestones of the technical architecture docu
 | Standalone UI (validation before the fork) | ✅ Done: chat, SSE progress, query preview + copy, table, chart, history |
 | Security baseline (part of M6) | ✅ Done: authN, per-stream authZ, parser-based guard, redaction, rate limit, audit, retention |
 | M3 – Metrics & traces | ◐ Partial: the planner and guard already accept `metrics`/`traces` streams through SQL. PromQL and trace-specific APIs are not built yet |
-| M4 – Embedded panel in an OpenObserve fork | ⏳ Next, after the query engine is proven against real data |
+| **M4 – Embedded panel in an OpenObserve fork** | ✅ Built (repo `openobserve-ai`, auth mode `openobserve`); tested against a mock OpenObserve, still to be verified on a real v1.1.2 |
 | M5 – Multi-query investigation | ⏳ |
 
 ## How a question is answered
