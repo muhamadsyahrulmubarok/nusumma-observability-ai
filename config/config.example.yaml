@@ -64,13 +64,22 @@ data_protection:
   # sensitive_field_patterns: [...]   # override the built-in list if needed
 
 auth:
-  # token: Authorization: Bearer <token> (pilot). trusted_header: Apache SSO/LDAP in front.
+  # token:          Authorization: Bearer <token> (pilot / standalone UI).
+  # trusted_header: Apache SSO/LDAP in front.
+  # openobserve:    panel embedded in the OpenObserve UI; the user's OpenObserve
+  #                 session cookie is verified by OpenObserve itself.
   mode: token
   tokens:
     # Generate with: python scripts/hash_token.py
     - user_id: syahrul
       token_sha256: ${PILOT_TOKEN_SHA256_1}
       groups: [sre, ai-admin]
+  openobserve:
+    cookie_names: [auth_tokens, auth_ext]
+    accept_authorization_header: true
+    cache_ttl_seconds: 60
+    default_groups: [openobserve-users]   # every verified OpenObserve user
+    csrf_header: X-Nusumma-Client
   trusted_header:
     user_header: X-Remote-User
     groups_header: X-Remote-Groups
@@ -79,6 +88,13 @@ auth:
 
 authorization:
   groups:
+    # Used with auth.mode=openobserve: "*" = every org the user belongs to in OpenObserve.
+    # Narrow the stream patterns to what your bank policy allows.
+    openobserve-users:
+      organizations:
+        "*":
+          streams: ["*"]
+          stream_types: [logs]
     sre:
       organizations:
         default:
@@ -96,7 +112,8 @@ authorization:
           stream_types: [logs]
     ai-admin:
       admin: true          # manage providers / read audit; grants NO telemetry access by itself
-  users: {}                # optional extra groups per user id
+  users: {}                # optional extra groups per user id (email in openobserve mode)
+  #  syahrul@banknusumma.co.id: [sre, ai-admin]
 
 rate_limit:
   per_user_per_minute: 20

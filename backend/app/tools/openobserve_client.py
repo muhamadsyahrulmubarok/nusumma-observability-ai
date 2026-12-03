@@ -31,6 +31,16 @@ class OpenObserveError(Exception):
         self.status_code = status_code
 
 
+class OpenObserveAuthError(Exception):
+    """A user's OpenObserve session was rejected or could not be resolved to a user."""
+
+
+@dataclass(frozen=True)
+class UserSession:
+    email: str
+    organizations: tuple[str, ...]
+
+
 @dataclass
 class SearchResult:
     hits: list[dict[str, Any]]
@@ -63,13 +73,20 @@ class OpenObserveClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def _request(self, method: str, url: str, **kwargs: Any) -> Any:
+    async def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         try:
             resp = await self._client.request(method, url, **kwargs)
         except httpx.TimeoutException as e:
             raise OpenObserveError("OpenObserve request timed out.") from e
         except httpx.HTTPError as e:
             raise OpenObserveError(f"OpenObserve is unreachable: {type(e).__name__}") from e
+        finally:
+            # Never keep cookies from responses: a user's session must not leak into service calls.
+            self._client.cookies.clear()
+        return resp
+
+    async def _request(self, method: str, url: str, **kwargs: Any) -> Any:
+        resp = await self._send(method, url, **kwargs)
         if resp.status_code >= 400:
             raise OpenObserveError(self._error_message(resp), resp.status_code)
         try:
@@ -97,6 +114,33 @@ class OpenObserveClient:
             return resp.status_code == 200
         except httpx.HTTPError:
             return False
+
+    async def whoami(self, cookie_header: str | None, authorization: str | None) -> UserSession:
+        """Verify a user's own OpenObserve session; return their email and organizations."""
+        headers = {}
+        if cookie_header:
+            headers["Cookie"] = cookie_header
+        if authorization:
+            headers["Authorization"] = authorization
+        if not headers:
+            raise OpenObserveAuthError("No OpenObserve session.")
+        resp = await self._send("GET", "/api/organizations", headers=headers, auth=None)
+        if resp.status_code in (401, 403):
+            raise OpenObserveAuthError("OpenObserve session is not valid.")
+        if resp.status_code >= 400:
+            raise OpenObserveError(self._error_message(resp), resp.status_code)
+        try:
+            data = resp.json().get("data", [])
+        except (ValueError, AttributeError) as e:
+            raise OpenObserveError("Unexpected organizations response.") from e
+        orgs = [o for o in data if isinstance(o, dict) and o.get("identifier")]
+        emails = {
+            str(o.get("user_email") or (o.get("UserObj") or {}).get("email") or "").strip().lower()
+            for o in orgs
+        } - {""}
+        if len(emails) != 1:
+            raise OpenObserveAuthError("Could not determine the OpenObserve user.")
+        return UserSession(email=emails.pop(), organizations=tuple(sorted({o["identifier"] for o in orgs})))
 
     async def list_streams(self, org: str, stream_type: str) -> list[dict[str, Any]]:
         data = await self._request(

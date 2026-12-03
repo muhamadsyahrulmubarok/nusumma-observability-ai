@@ -38,7 +38,12 @@ class Authorizer:
     def __init__(self, settings: AuthorizationSettings) -> None:
         self._settings = settings
 
-    def principal_for(self, user_id: str, groups: list[str] | tuple[str, ...]) -> Principal:
+    def principal_for(
+        self,
+        user_id: str,
+        groups: list[str] | tuple[str, ...],
+        organizations: tuple[str, ...] | list[str] | None = None,
+    ) -> Principal:
         all_groups = list(dict.fromkeys([*groups, *self._settings.users.get(user_id, [])]))
         is_admin = False
         grants: dict[str, list[Grant]] = {}
@@ -47,12 +52,20 @@ class Authorizer:
             if policy is None:
                 continue  # unknown groups grant nothing
             is_admin = is_admin or policy.admin
-            for org, grant in policy.organizations.items():
+            for org_key, grant in policy.organizations.items():
                 if not grant.streams or not grant.stream_types:
                     continue
-                grants.setdefault(org, []).append(
-                    Grant(tuple(grant.streams), frozenset(grant.stream_types))
-                )
+                if org_key == "*":
+                    # Only meaningful with verified membership (openobserve auth mode).
+                    targets = list(organizations or ())
+                elif organizations is not None and org_key not in organizations:
+                    continue  # outside the user's verified organization membership
+                else:
+                    targets = [org_key]
+                for org in targets:
+                    grants.setdefault(org, []).append(
+                        Grant(tuple(grant.streams), frozenset(grant.stream_types))
+                    )
         return Principal(
             user_id=user_id,
             groups=tuple(all_groups),

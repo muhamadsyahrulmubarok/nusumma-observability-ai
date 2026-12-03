@@ -133,10 +133,23 @@ class TrustedHeaderSettings(BaseModel):
     shared_secret: str = ""
 
 
+class OpenObserveAuthSettings(BaseModel):
+    # Session cookies set by OpenObserve login, forwarded (only these) for verification.
+    cookie_names: list[str] = Field(default_factory=lambda: ["auth_tokens", "auth_ext"])
+    # Also accept "Authorization: Basic ..." (OpenObserve user credentials) from API clients.
+    accept_authorization_header: bool = True
+    cache_ttl_seconds: int = 60
+    # Groups given to every verified OpenObserve user, e.g. a read-everything-in-my-orgs group.
+    default_groups: list[str] = Field(default_factory=list)
+    # Custom header required on non-GET requests (CSRF protection for cookie auth).
+    csrf_header: str = "X-Nusumma-Client"
+
+
 class AuthSettings(BaseModel):
-    mode: Literal["token", "trusted_header"] = "token"
+    mode: Literal["token", "trusted_header", "openobserve"] = "token"
     tokens: list[TokenUser] = Field(default_factory=list)
     trusted_header: TrustedHeaderSettings = Field(default_factory=TrustedHeaderSettings)
+    openobserve: OpenObserveAuthSettings = Field(default_factory=OpenObserveAuthSettings)
 
 
 class OrgGrant(BaseModel):

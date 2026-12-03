@@ -73,7 +73,7 @@ def build_container(
         rate_limiter=RateLimiter(settings.rate_limit),
     )
     return Container(
-        settings=settings, db=db, authenticator=Authenticator(settings.auth), authorizer=authorizer,
+        settings=settings, db=db, authenticator=Authenticator(settings.auth, oo), authorizer=authorizer,
         openobserve=oo, schemas=schemas, router=router, orchestrator=orchestrator,
         conversations=conversations, audit=audit, settings_store=settings_store,
     )
@@ -128,7 +128,7 @@ def create_app(
             CORSMiddleware,
             allow_origins=settings.server.cors_origins,
             allow_methods=["GET", "POST", "PUT", "DELETE"],
-            allow_headers=["Authorization", "Content-Type"],
+            allow_headers=["Authorization", "Content-Type", settings.auth.openobserve.csrf_header],
         )
 
     @app.middleware("http")

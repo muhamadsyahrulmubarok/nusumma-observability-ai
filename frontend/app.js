@@ -50,7 +50,7 @@ class ApiError extends Error {
 }
 
 function headers(json = true) {
-  const h = {};
+  const h = { "X-Nusumma-Client": "standalone-ui" };
   if (json) h["Content-Type"] = "application/json";
   if (state.token) h["Authorization"] = `Bearer ${state.token}`;
   return h;

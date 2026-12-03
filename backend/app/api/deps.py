@@ -42,13 +42,13 @@ def get_container(request: Request) -> Container:
     return request.app.state.container
 
 
-def get_principal(request: Request) -> Principal:
+async def get_principal(request: Request) -> Principal:
     c: Container = request.app.state.container
     try:
-        identity = c.authenticator.authenticate(request)
+        identity = await c.authenticator.authenticate(request)
     except AuthenticationError as e:
-        raise HTTPException(status_code=401, detail=str(e), headers={"WWW-Authenticate": "Bearer"}) from e
-    return c.authorizer.principal_for(identity.user_id, identity.groups)
+        raise HTTPException(status_code=401, detail=str(e)) from e
+    return c.authorizer.principal_for(identity.user_id, identity.groups, identity.organizations)
 
 
 DOMAIN_EXCEPTIONS: tuple[type[Exception], ...] = (
