@@ -94,7 +94,12 @@ class HTTPProvider:
                     try:
                         return resp.json()
                     except ValueError:
-                        raise ProviderError(self.name, "invalid JSON response") from None
+                        streamed = _collect_sse(resp.text)
+                        if streamed is not None:
+                            return streamed
+                        raise ProviderError(
+                            self.name, f"invalid JSON response ({self._describe_body(resp)})"
+                        ) from None
                 retryable = resp.status_code in _RETRYABLE_STATUS
                 last = ProviderError(
                     self.name, f"HTTP {resp.status_code}: {self._safe_detail(resp)}", retryable
@@ -121,9 +126,54 @@ class HTTPProvider:
             msg = msg.replace(self.settings.api_key, "[REDACTED]")
         return msg
 
+    def _describe_body(self, resp: httpx.Response) -> str:
+        ctype = resp.headers.get("content-type", "unknown").split(";")[0]
+        start = " ".join(resp.text.split())[:80]
+        if self.settings.api_key:
+            start = start.replace(self.settings.api_key, "[REDACTED]")
+        hint = "; check that base_url is the API root (for example ending in /v1)" if "html" in ctype or start.startswith("<") else ""
+        return f"content-type {ctype}, body starts with {start!r}{hint}"
+
     @staticmethod
     def _elapsed(t0: float) -> int:
         return int((time.monotonic() - t0) * 1000)
+
+
+def _collect_sse(text: str) -> dict | None:
+    """Rebuild a chat completion from an OpenAI-style SSE stream.
+
+    Some gateways stream even when the request did not ask for it.
+    Returns None when the text is not such a stream.
+    """
+    if not text.lstrip().startswith("data:"):
+        return None
+    parts: list[str] = []
+    model = None
+    usage = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if not payload or payload == "[DONE]":
+            continue
+        try:
+            chunk = json.loads(payload)
+        except ValueError:
+            return None
+        if not isinstance(chunk, dict):
+            continue
+        model = chunk.get("model") or model
+        usage = chunk.get("usage") or usage
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or choice.get("message") or {}
+            if isinstance(delta.get("content"), str):
+                parts.append(delta["content"])
+    return {
+        "model": model,
+        "usage": usage,
+        "choices": [{"message": {"role": "assistant", "content": "".join(parts)}}],
+    }
 
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)

@@ -24,6 +24,7 @@ class OpenAIProvider(HTTPProvider):
             "model": self.model,
             "messages": [{"role": "system", "content": system}]
             + [{"role": m.role, "content": m.content} for m in messages],
+            "stream": False,
         }
         # Compatible servers widely accept only the older max_tokens name.
         token_key = "max_tokens" if self.settings.base_url else "max_completion_tokens"

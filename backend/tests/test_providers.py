@@ -170,3 +170,39 @@ def test_router_rejects_unknown_type():
     with pytest.raises(ValueError, match="Set 'type'"):
         ProviderRouter(AISettings(providers={"9router": ProviderSettings(enabled=True, model="m", api_key="k")}),
                        lambda k: None, lambda k, v: None)
+
+
+def raw_transport(text: str, content_type: str, seen):
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, text=text, headers={"content-type": content_type})
+    return httpx.MockTransport(handler)
+
+
+async def test_openai_asks_for_non_streaming():
+    seen = []
+    p = OpenAIProvider(cfg(base_url="http://gw/v1"), transport=transport([(200, {
+        "choices": [{"message": {"content": "{}"}}]})], seen))
+    await p.generate("sys", MSGS)
+    assert json.loads(seen[0].content)["stream"] is False
+
+
+async def test_openai_accepts_sse_stream_from_gateway():
+    sse = (
+        'data: {"model":"m1","choices":[{"delta":{"role":"assistant"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"{\\"a\\""}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":": 1}"}}],"usage":{"prompt_tokens":7}}\n\n'
+        "data: [DONE]\n\n"
+    )
+    p = OpenAIProvider(cfg(base_url="http://gw/v1"), transport=raw_transport(sse, "text/event-stream", []))
+    r = await p.generate("sys", MSGS)
+    assert r.text == '{"a": 1}' and r.model == "m1" and r.input_tokens == 7
+
+
+async def test_html_response_explains_base_url():
+    html = f"<!DOCTYPE html><html><body>9router dashboard {KEY}</body></html>"
+    p = OpenAIProvider(cfg(base_url="http://gw"), transport=raw_transport(html, "text/html; charset=utf-8", []))
+    with pytest.raises(ProviderError) as e:
+        await p.generate("sys", MSGS)
+    msg = str(e.value)
+    assert "text/html" in msg and "/v1" in msg and KEY not in msg
