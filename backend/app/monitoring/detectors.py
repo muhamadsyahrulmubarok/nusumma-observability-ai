@@ -13,6 +13,7 @@ Metrics are covered by OpenObserve alerts sent to the webhook.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from typing import Any
 
 from app.config import MonitoringSettings
@@ -138,14 +139,49 @@ def signal_key(org: str, kind: str, stream_type: str, stream: str, service: str 
     return f"{org}|{kind}|{stream_type}|{stream}|{service or '*'}"
 
 
+def silence_excluded(stream: str, s: MonitoringSettings) -> bool:
+    return any(fnmatchcase(stream, p) for p in s.silence_exclude_streams)
+
+
+def silence_candidates(
+    check: Check, current: list[dict[str, Any]], baseline: list[dict[str, Any]], s: MonitoringSettings
+) -> list[dict[str, Any]]:
+    """Stream or services with no rows now but enough in the baseline.
+
+    A candidate still needs the previous window to confirm a sudden stop, which costs one more
+    query, so the caller runs it only when this list is not empty.
+    """
+    if silence_excluded(check.stream, s):
+        return []
+    grouped = check.service_field is not None
+    cur = _by_service(current, grouped)
+    base = _by_service(baseline, grouped)
+    scale = s.window_minutes / s.baseline_minutes
+    base_total = sum(v["total"] for v in base.values()) * scale
+    if sum(v["total"] for v in cur.values()) == 0:
+        return [{"service": None, "expected": base_total}] if base_total >= s.silence_min_baseline else []
+    if not grouped:
+        return []
+    return [
+        {"service": name, "expected": b["total"] * scale}
+        for name, b in base.items()
+        if name not in cur and b["total"] * scale >= s.silence_min_baseline
+    ]
+
+
 def evaluate(
     org: str,
     check: Check,
     current: list[dict[str, Any]],
     baseline: list[dict[str, Any]],
     s: MonitoringSettings,
+    previous: list[dict[str, Any]] | None = None,
 ) -> list[Signal]:
-    """Compare the current window with the baseline period (scaled to one window)."""
+    """Compare the current window with the baseline period (scaled to one window).
+
+    Silence is only reported when ``previous`` (the window just before the current one) is
+    given; see ``silence_candidates``.
+    """
     grouped = check.service_field is not None
     cur = _by_service(current, grouped)
     base = _by_service(baseline, grouped)
@@ -153,28 +189,36 @@ def evaluate(
     window = f"{s.window_minutes} min"
     signals: list[Signal] = []
 
-    cur_total = sum(v["total"] for v in cur.values())
-    base_total = sum(v["total"] for v in base.values()) * scale
-    if cur_total == 0 and base_total >= s.silence_min_baseline:
-        signals.append(Signal(
-            key=signal_key(org, "silence", check.stream_type, check.stream, None),
-            kind="silence", severity="critical",
-            title=f"No data received on {check.stream_type} stream '{check.stream}'",
-            stream_type=check.stream_type, stream=check.stream, service=None,
-            metrics={"window": window, "current_rows": 0, "expected_rows": round(base_total, 1)},
-        ))
+    if previous is not None:
+        prev = _by_service(previous, grouped)
+        for cand in silence_candidates(check, current, baseline, s):
+            name, expected = cand["service"], cand["expected"]
+            prev_rows = (
+                sum(v["total"] for v in prev.values()) if name is None
+                else prev.get(name, {"total": 0.0})["total"]
+            )
+            # Only a sudden stop counts: the window just before must still have been busy.
+            # Traffic that tapers off to zero (quiet hours) is not an incident.
+            if prev_rows < max(s.silence_min_baseline, 0.5 * expected):
+                continue
+            metrics = {"window": window, "current_rows": 0, "previous_rows": int(prev_rows),
+                       "expected_rows": round(expected, 1)}
+            if name is None:
+                signals.append(Signal(
+                    key=signal_key(org, "silence", check.stream_type, check.stream, None),
+                    kind="silence", severity="critical",
+                    title=f"No data received on {check.stream_type} stream '{check.stream}'",
+                    stream_type=check.stream_type, stream=check.stream, service=None, metrics=metrics,
+                ))
+            else:
+                signals.append(Signal(
+                    key=signal_key(org, "silence", check.stream_type, check.stream, name),
+                    kind="silence", severity="warning",
+                    title=f"Service '{name}' stopped sending {check.stream_type} to '{check.stream}'",
+                    stream_type=check.stream_type, stream=check.stream, service=name, metrics=metrics,
+                ))
+    if sum(v["total"] for v in cur.values()) == 0:
         return signals  # nothing else to compare
-
-    for name, b in base.items():
-        expected = b["total"] * scale
-        if grouped and name not in cur and expected >= s.silence_min_baseline:
-            signals.append(Signal(
-                key=signal_key(org, "silence", check.stream_type, check.stream, name),
-                kind="silence", severity="warning",
-                title=f"Service '{name}' stopped sending {check.stream_type} to '{check.stream}'",
-                stream_type=check.stream_type, stream=check.stream, service=name,
-                metrics={"window": window, "current_rows": 0, "expected_rows": round(expected, 1)},
-            ))
 
     for name, c in cur.items():
         b = base.get(name, {"total": 0.0, "errors": 0.0, "p95_us": 0.0})

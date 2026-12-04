@@ -136,18 +136,11 @@ class Notifier:
             reason = inc.get("rca_error")
             lines.append("")
             lines.append(f"<i>{t['no_rca']}{': ' + _e(reason) if reason else ''}</i>")
-        link = self.link(inc["id"])
-        if link:
-            lines.append("")
-            lines.append(f'<a href="{_e(link)}">{t["open"]}</a>')
         return "\n".join(lines)
 
     def resolved_message(self, inc: dict[str, Any]) -> str:
         t = self.t
         lines = [f"{ICON['resolved']} <b>{t['resolved']}</b> · {_e(inc['title'])}", t["resolved_msg"] + "."]
-        link = self.link(inc["id"])
-        if link:
-            lines.append(f'<a href="{_e(link)}">{t["open"]}</a>')
         return "\n".join(lines)
 
     def digest_message(self, counts: dict[str, int], latest: list[dict[str, Any]]) -> str:
@@ -170,15 +163,27 @@ class Notifier:
 
     # --------------------------------------------------------------- sending
 
-    async def send(self, text: str, force: bool = False) -> bool:
+    def link_html(self, incident_id: str | None) -> str:
+        link = self.link(incident_id) if incident_id else None
+        return f'\n\n<a href="{_e(link)}">{self.t["open"]}</a>' if link else ""
+
+    async def send(self, text: str, force: bool = False, incident_id: str | None = None) -> bool:
+        """Redact and send ``text``; ``incident_id`` appends a link to the incident in the panel.
+
+        The link is added after redaction: it is built from the configured panel URL and our own
+        incident id, and redaction patterns can match parts of a UUID and break it.
+        """
         if not self.enabled:
             return False
         if not force and not self._allowed():
             log.warning("notification skipped: hourly limit reached")
             return False
         text = self.redactor.redact_text(text)
-        if len(text) > MAX_TELEGRAM_CHARS:
-            text = text[: MAX_TELEGRAM_CHARS - 1] + "…"
+        footer = self.link_html(incident_id)
+        limit = MAX_TELEGRAM_CHARS - len(footer)
+        if len(text) > limit:
+            text = text[: limit - 1] + "…"
+        text += footer
         tg = self.s.telegram
         body: dict[str, Any] = {
             "chat_id": tg.chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True,

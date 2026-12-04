@@ -160,6 +160,9 @@ monitoring:
   latency_ratio: 2.0                 # traces p95 at least N times the baseline
   latency_min_ms: 200
   silence_min_baseline: 50           # rows expected per window before "no data" counts
+  # "No data" needs a sudden stop: the window just before must still have been busy, so traffic
+  # that fades out (nobody using the app) is not an incident. These streams are never checked:
+  silence_exclude_streams: ["_rum*"]
   cooldown_minutes: 30               # same signal again reopens instead of a new incident
   resolve_after_checks: 3            # clean checks before an incident resolves
   max_investigations_per_hour: 6     # caps LLM cost during an incident storm

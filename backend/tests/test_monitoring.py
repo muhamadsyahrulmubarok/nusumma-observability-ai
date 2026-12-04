@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.config import MonitoringSettings, NotificationSettings
 from app.main import build_container, create_app
-from app.monitoring.detectors import Check, build_check, evaluate
+from app.monitoring.detectors import Check, build_check, evaluate, silence_candidates
 from app.monitoring.notifier import Notifier
 from app.monitoring.service import _trace_id_from
 from app.security.redaction import Redactor
@@ -48,9 +49,10 @@ PLAN = {
 # --------------------------------------------------------------- detectors
 
 
-def _ms() -> MonitoringSettings:
+def _ms(**kw: Any) -> MonitoringSettings:
     return MonitoringSettings(window_minutes=5, baseline_minutes=60, error_min_count=10, error_ratio=3,
-                              silence_min_baseline=50, latency_min_ms=200, latency_ratio=2, latency_min_spans=20)
+                              silence_min_baseline=50, latency_min_ms=200, latency_ratio=2, latency_min_spans=20,
+                              **kw)
 
 
 def test_build_check_picks_error_rule_and_service():
@@ -88,12 +90,34 @@ def test_no_spike_when_close_to_baseline_or_too_few():
 
 
 def test_silence_for_stream_and_service():
-    sigs = evaluate("o", _check(), [], [{"service": "pay", "total": 6000, "errors": 0}], _ms())
+    base = [{"service": "pay", "total": 6000, "errors": 0}]  # 500 per window
+    assert silence_candidates(_check(), [], base, _ms()) == [{"service": None, "expected": 500.0}]
+    busy = [{"service": "pay", "total": 480, "errors": 0}]
+    sigs = evaluate("o", _check(), [], base, _ms(), previous=busy)
     assert len(sigs) == 1 and sigs[0].kind == "silence" and sigs[0].severity == "critical" and sigs[0].service is None
-    sigs = evaluate("o", _check(), [{"service": "web", "total": 500, "errors": 0}],
-                    [{"service": "web", "total": 6000, "errors": 0}, {"service": "pay", "total": 1200, "errors": 0}],
-                    _ms())
+    assert sigs[0].metrics["previous_rows"] == 480
+    # Without the previous window, silence is not decided.
+    assert evaluate("o", _check(), [], base, _ms()) == []
+
+    cur = [{"service": "web", "total": 500, "errors": 0}]
+    base = [{"service": "web", "total": 6000, "errors": 0}, {"service": "pay", "total": 1200, "errors": 0}]
+    prev = [{"service": "web", "total": 500, "errors": 0}, {"service": "pay", "total": 110, "errors": 0}]
+    sigs = evaluate("o", _check(), cur, base, _ms(), previous=prev)
     assert [(s.kind, s.service, s.severity) for s in sigs] == [("silence", "pay", "warning")]
+
+
+def test_silence_ignores_traffic_that_tapers_off():
+    # 58 rows per window on average, but only 6 in the window before: users went home.
+    base = [{"service": "nhris-web", "total": 697, "errors": 0}]
+    sigs = evaluate("o", _check(), [], base, _ms(), previous=[{"service": "nhris-web", "total": 6, "errors": 0}])
+    assert sigs == []
+
+
+def test_silence_excluded_streams():
+    base = [{"service": "web", "total": 6000, "errors": 0}]
+    rum = Check("logs", "_rumdata", "SELECT 1", "service", None)
+    assert silence_candidates(rum, [], base, _ms()) == []
+    assert silence_candidates(rum, [], base, _ms(silence_exclude_streams=[])) != []
 
 
 def test_latency_increase():
@@ -136,11 +160,13 @@ def test_notifier_formats_escapes_and_redacts():
            "rca": {**RCA, "summary": "Contact ops@example.com, token=abc123secret"}}
     text = n.incident_message(inc)
     assert "&lt;payment&gt;" in text and "KRITIS" in text and "Kemungkinan penyebab" in text
-    assert "obsAiIncident=abc" in text
-    asyncio.run(n.send(text))
+    # A UUID can look like a number the redactor masks; the link must survive intact.
+    iid = "205b9e40-0b19-4bdf-8840-816495684a7c"
+    asyncio.run(n.send(text, incident_id=iid))
     body = json.loads(seen[0].content)
     assert body["chat_id"] == "-100123" and body["parse_mode"] == "HTML"
     assert "abc123secret" not in body["text"]
+    assert f'href="https://o2.example/web/?obsAiIncident={iid}"' in body["text"]
 
 
 def test_notifier_error_hides_token_and_rate_limit():
@@ -165,6 +191,7 @@ class World:
         self.mode = "spike"
         oo.search_handler = self.handle
         self.trace_lookups = 0
+        self.windows: list[str] = []
 
     def handle(self, stype: str | None, body: dict[str, Any]) -> list[dict[str, Any]]:
         q = body["query"]
@@ -172,6 +199,12 @@ class World:
         if "AS total" in sql:  # detector
             if stype != "logs" or "nsgo_app_logs" not in sql:
                 return [{"total": 100, "errors": 0}] if stype == "logs" else []
+            current = q["end_time"] > (time.time() - 180) * 1e6
+            if self.mode.startswith("silent") and span <= 6:
+                self.windows.append("current" if current else "previous")
+                if current:
+                    return []
+                return [{"total": 400 if self.mode == "silent_sudden" else 5, "errors": 0}]
             if span <= 6:  # current window
                 return [{"total": 400, "errors": 120 if self.mode == "spike" else 1}]
             return [{"total": 4800, "errors": 12}]
@@ -300,6 +333,19 @@ def test_incident_hidden_from_users_without_stream_access(mon, oo, llm):
     assert c.post("/api/v1/monitoring/run", headers=auth("sre")).status_code == 403
     status = c.get("/api/v1/monitoring/status", headers=auth("hris")).json()
     assert all(x.get("stream", "").startswith("hris_") for x in status["checks"] if "stream" in x)
+
+
+def test_silence_needs_a_sudden_stop(mon, oo, llm, telegram):
+    world = World(oo)
+    world.mode = "silent_taper"  # quiet hours: traffic faded out before it stopped
+    c = mon(max_investigations_per_hour=0)
+    assert _run(c)["incidents_opened"] == 0
+    assert world.windows == ["current", "previous"]  # the extra query only runs for a candidate
+
+    world.mode = "silent_sudden"  # busy until the last window, then nothing
+    assert _run(c)["incidents_opened"] == 1
+    inc = c.get("/api/v1/incidents", headers=auth("sre")).json()[0]
+    assert inc["kind"] == "silence" and inc["signal"]["previous_rows"] == 400
 
 
 def test_budget_exhausted_still_notifies_without_rca(mon, oo, llm, telegram):

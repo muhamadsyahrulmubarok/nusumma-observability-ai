@@ -218,6 +218,9 @@ class MonitoringSettings(BaseModel):
     latency_min_spans: int = 20
     # "Stopped sending data": rows expected per window before silence counts.
     silence_min_baseline: int = 50
+    # Streams (glob patterns) never checked for silence: traffic-driven data such as RUM is
+    # legitimately empty when nobody uses the app.
+    silence_exclude_streams: list[str] = Field(default_factory=lambda: ["_rum*"])
     max_streams_per_run: int = 30
     # Same signal again within this time updates the open incident instead of opening a new one.
     cooldown_minutes: int = 30

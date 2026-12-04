@@ -65,6 +65,7 @@ OpenObserve alert ─► POST /api/v1/incidents/webhook/openobserve  (shared sec
 - Users see an incident only if they may read every stream it used. Admin rights do not show incidents.
 - Detection is deterministic and cheap; the LLM is called only for a new incident, capped by `max_investigations_per_hour`. Above the cap the incident is still reported, without an AI report.
 - Incidents store the signal, the AI report, the queries and at most 20 redacted rows per query; raw rows are not stored.
+- "Missing data" means a sudden stop: no rows now, enough in the baseline, **and** the window just before was still busy (at least `silence_min_baseline` rows and half the usual volume). Traffic that fades out because nobody uses the app is not reported. Streams matching `silence_exclude_streams` (default `_rum*`) are never checked for missing data.
 - Metrics have no built-in detector. Create OpenObserve alerts for the metrics you care about and send them to the webhook.
 - The monitor runs inside the API process. Run one backend instance (as with the in-memory rate limiter).
 

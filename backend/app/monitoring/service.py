@@ -19,7 +19,7 @@ from app.agents.orchestrator import Executed, Orchestrator
 from app.agents.planner import PlannerFailed
 from app.agents.rca import RCAAnalyst
 from app.config import Settings
-from app.monitoring.detectors import Signal, build_check, evaluate
+from app.monitoring.detectors import Signal, build_check, evaluate, silence_candidates
 from app.monitoring.notifier import Notifier, NotifyError, format_signal
 from app.providers.base import ProviderError
 from app.schemas.plan import QueryPlan, TimeRange
@@ -201,7 +201,14 @@ class MonitorService:
                     if cur.failed or base.failed:
                         err = cur.info.error if cur.failed else base.info.error
                         return [], {**info, "status": "failed", "note": str(err)[:200]}, False
-                    signals = evaluate(org, check, cur.rows, base.rows, self.m)
+                    previous = None
+                    if silence_candidates(check, cur.rows, base.rows, self.m):
+                        prev = await self.orch.run_sql(
+                            principal, org, stream_type, check.sql, end_us - 2 * w_us, end_us - w_us)
+                        if prev.failed:
+                            return [], {**info, "status": "failed", "note": str(prev.info.error)[:200]}, False
+                        previous = prev.rows
+                    signals = evaluate(org, check, cur.rows, base.rows, self.m, previous)
                     note = None if check.error_rule else "no error field found; only silence is checked"
                     return signals, {**info, "status": "ok", "signals": len(signals),
                                      "error_rule": check.error_rule, **({"note": note} if note else {})}, True
@@ -469,7 +476,7 @@ class MonitorService:
         if not inc or not self.notifier.enabled or not self.notifier.wants(inc["severity"]):
             return
         try:
-            if await self.notifier.send(self.notifier.incident_message(inc)):
+            if await self.notifier.send(self.notifier.incident_message(inc), incident_id=inc["id"]):
                 self.incidents.mark_notified(iid)
         except NotifyError as e:
             log.warning("notification failed: %s", e)
@@ -479,7 +486,7 @@ class MonitorService:
         if not inc or not inc.get("notified_at") or not self.s.notifications.notify_resolved:
             return
         try:
-            await self.notifier.send(self.notifier.resolved_message(inc))
+            await self.notifier.send(self.notifier.resolved_message(inc), incident_id=inc["id"])
         except NotifyError as e:
             log.warning("notification failed: %s", e)
 
