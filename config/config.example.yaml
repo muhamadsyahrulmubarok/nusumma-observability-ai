@@ -127,6 +127,11 @@ authorization:
         default:
           streams: ["nsgo_*"]
           stream_types: [logs]
+    monitor:               # what the background monitor may read (monitoring.principal_groups)
+      organizations:
+        default:
+          streams: ["*"]
+          stream_types: [logs, metrics, traces]
     ai-admin:
       admin: true          # manage providers / read audit; grants NO telemetry access by itself
   users: {}                # optional extra groups per user id (email in openobserve mode)
@@ -141,3 +146,40 @@ storage:
   conversation_retention_days: 30
   audit_retention_days: 365
   store_question_text: true
+
+# Automatic incident detection and root-cause analysis (runs inside the backend; single instance).
+monitoring:
+  enabled: false
+  organizations: [default]
+  principal_groups: [monitor]        # authorization group(s) the monitor reads as
+  interval_seconds: 300              # how often the detectors run
+  window_minutes: 5                  # current window...
+  baseline_minutes: 60               # ...compared with the period just before it
+  error_min_count: 10                # error spike: at least N errors
+  error_ratio: 3.0                   #   and N times the baseline
+  latency_ratio: 2.0                 # traces p95 at least N times the baseline
+  latency_min_ms: 200
+  silence_min_baseline: 50           # rows expected per window before "no data" counts
+  cooldown_minutes: 30               # same signal again reopens instead of a new incident
+  resolve_after_checks: 3            # clean checks before an incident resolves
+  max_investigations_per_hour: 6     # caps LLM cost during an incident storm
+  investigation_lookback_minutes: 30
+  language: id                       # incident reports and notifications: id | en
+  # OpenObserve alert webhook: POST /api/v1/incidents/webhook/openobserve
+  # with header X-Obs-AI-Webhook-Token (or ?token=). Empty disables it.
+  webhook_token: ${OBS_AI_WEBHOOK_TOKEN}
+  alert_resolve_minutes: 60          # alert incidents with no new firing are resolved
+  ingest_delay_seconds: 60
+  incident_retention_days: 90
+
+notifications:
+  panel_url: ""                      # e.g. https://observe.example.com/web/ (links open the incident)
+  min_severity: warning              # warning | critical
+  notify_resolved: true
+  max_per_hour: 20
+  daily_digest_hour: 8               # local time (query.timezone); null to disable
+  telegram:
+    enabled: false
+    bot_token: ${TELEGRAM_BOT_TOKEN}
+    chat_id: ${TELEGRAM_CHAT_ID}
+    message_thread_id: null          # forum topic id, optional

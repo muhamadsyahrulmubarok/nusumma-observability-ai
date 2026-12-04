@@ -12,7 +12,8 @@ This repository delivers the first milestones of the technical architecture docu
 | Security baseline (part of M6) | ✅ Done: authN, per-stream authZ, parser-based guard, redaction, rate limit, audit, retention |
 | **M3 – Metrics & traces** | ✅ Done: PromQL adapter (structured plan + parser-based guard), trace reconstruction by `trace_id`, telemetry-aware planning, up to 3 queries per question, normalized results, deterministic correlation (services, hosts, trace ids, peak times), explicit missing-telemetry reporting. Verified against mocks; still to be checked on real data |
 | **M4 – Embedded panel in an OpenObserve fork** | ✅ Built (repo `openobserve-ai`, auth mode `openobserve`); tested against a mock OpenObserve, still to be verified on a real v1.1.2 |
-| M5 – Advanced investigation | ⏳ Iterative, multi-step investigations on top of the M3 multi-query foundation |
+| **M5 – Automatic incident detection & RCA** | ✅ Built: background detectors (error spikes, latency, missing data) plus the OpenObserve alert webhook, incident lifecycle (dedup, cooldown, auto-resolve), automatic two-step investigation (planned queries, then the trace of a failing request) with a root-cause report, Telegram notifications with a daily summary, and an Incidents tab in the panel. Verified against mocks; still to be checked on real data |
+| M5+ – Deeper investigation | ⏳ Open-ended multi-step loops chosen by the LLM, change/deploy correlation, new error-pattern detection |
 
 ## How a question is answered
 
@@ -44,6 +45,56 @@ Key rules from the design:
 - **Empty results** get a fixed answer without an LLM call. Truncated or masked data is always listed under limitations.
 - **Admin** rights only allow managing providers and reading the audit log. They give no access to telemetry.
 
+## Automatic incidents (monitoring)
+
+```
+every interval ─► detectors (no LLM) per authorized logs/traces stream:
+                    current window vs. the period before it
+                    logs   : error count per service (level / status ≥ 500), missing data
+                    traces : error spans and p95 latency per service
+OpenObserve alert ─► POST /api/v1/incidents/webhook/openobserve  (shared secret)
+                 ─► incident: dedup by key, cooldown, escalation, auto-resolve after clean checks
+                 ─► investigation (≤ N per hour): planner → 1–3 guarded queries
+                      → follow-up: trace of a failing/slow request (id taken from the results, not the LLM)
+                      → redacted results → RCA report (summary, likely cause, confidence, impact,
+                        timeline, evidence, actions, unknowns)
+                 ─► Telegram message (redacted again, link to the incident) · panel Incidents tab
+```
+
+- The monitor reads as a synthetic principal, `system:monitor`, whose scope comes from `monitoring.principal_groups` (the `monitor` group in the example config). Its queries pass the same compiler and guards as user questions.
+- Users see an incident only if they may read every stream it used. Admin rights do not show incidents.
+- Detection is deterministic and cheap; the LLM is called only for a new incident, capped by `max_investigations_per_hour`. Above the cap the incident is still reported, without an AI report.
+- Incidents store the signal, the AI report, the queries and at most 20 redacted rows per query; raw rows are not stored.
+- Metrics have no built-in detector. Create OpenObserve alerts for the metrics you care about and send them to the webhook.
+- The monitor runs inside the API process. Run one backend instance (as with the in-memory rate limiter).
+
+**Setup**
+
+1. Telegram: create a bot with @BotFather, add it to the team group, get the chat id (for example from `https://api.telegram.org/bot<token>/getUpdates` after posting in the group). Put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the env file, and set `notifications.telegram.enabled: true` and `notifications.panel_url` (for example `https://observe.example.com/web/`).
+2. Config: set `monitoring.enabled: true`, `monitoring.organizations`, and the `monitor` authorization group. Restart the backend.
+3. Check: `POST /api/v1/monitoring/test-notification` and `POST /api/v1/monitoring/run?wait=true` (admin), `GET /api/v1/monitoring/status`.
+4. OpenObserve alerts (optional): set `OBS_AI_WEBHOOK_TOKEN`. In OpenObserve, create a webhook destination with URL `http://127.0.0.1:8090/api/v1/incidents/webhook/openobserve`, method POST, header `X-Obs-AI-Webhook-Token: <token>`, and a template such as:
+
+   ```json
+   {"alert_name": "{alert_name}", "org_name": "{org_name}", "stream_name": "{stream_name}",
+    "stream_type": "{stream_type}", "alert_status": "{alert_status}", "alert_level": "{alert_level}",
+    "alert_count": "{alert_count}", "alert_agg_value": "{alert_agg_value}",
+    "alert_operator": "{alert_operator}", "alert_threshold": "{alert_threshold}",
+    "alert_start_time": "{alert_start_time}", "alert_end_time": "{alert_end_time}",
+    "alert_description": "{alert_description}"}
+   ```
+
+   Attach the destination to the alerts that should trigger an investigation.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/v1/incidents[?status=open\|resolved]`, `/api/v1/incidents/{id}` | Filtered by the user's stream access. The detail carries the analysis, not the queries or rows behind it |
+| POST | `/api/v1/incidents/{id}/resolve` | Any user who can see it; audited |
+| POST | `/api/v1/incidents/{id}/investigate` | Admin: run the investigation again |
+| GET | `/api/v1/monitoring/status` | Last run, checks (filtered), open count |
+| POST | `/api/v1/monitoring/run[?wait=true]`, `/api/v1/monitoring/test-notification` | Admin |
+| POST | `/api/v1/incidents/webhook/openobserve` | OpenObserve alerts; shared secret, no user session |
+
 ## Repository layout
 
 ```
@@ -51,13 +102,14 @@ backend/app/
   main.py                FastAPI factory, error mapping, security headers, retention loop
   config.py              YAML config with ${ENV} expansion
   api/                   chat (+SSE), conversations, query preview/execute, admin, health
-  agents/                orchestrator, planner (plan + repair loop), analyst
+  agents/                orchestrator, planner (plan + repair loop), analyst, rca (incident report)
+  monitoring/            detectors, service (loop, incidents, investigation, webhook), notifier (Telegram)
   providers/             base (retry/timeout/sanitize), gemini, openai, claude, ollama, router
   tools/                 openobserve_client, schema_discovery, compiler (SQL), promql (compiler + guard),
                          results (series/trace normalization, correlation), time_range
   security/              authentication, authorization, query_guard, redaction, rate_limit
-  storage/               SQLite: conversations, audit, previews, settings
-backend/tests/           127 tests (guards, compilers, redaction, authz, providers, M3, API e2e)
+  storage/               SQLite: conversations, audit, previews, settings, incidents
+backend/tests/           147 tests (guards, compilers, redaction, authz, providers, M3, monitoring, API e2e)
 backend/scripts/         hash_token.py, check_openobserve.py (pre-M1 environment checks)
 frontend/                standalone UI (vanilla JS, no build step)
 config/config.example.yaml
@@ -160,7 +212,8 @@ The code follows the OpenObserve API as documented. Confirm each item on the rea
 
 ## Known limitations / next steps
 
-- Up to 3 queries per question (`query.max_queries_per_question`); queries do not yet feed each other (e.g. "take the slowest trace id, then fetch that trace" needs two questions). That iterative loop is M5.
+- Up to 3 queries per question (`query.max_queries_per_question`). In chat, queries do not feed each other yet; automatic incident investigations add one deterministic follow-up step (the trace of a failing request). An open-ended loop is M5+.
+- Detector thresholds are generic defaults. Tune `monitoring.*` per environment after a few days of real traffic, and check which streams were skipped in `GET /api/v1/monitoring/status`.
 - PromQL and trace handling follow the OpenObserve v1.1.2 source and are tested against mocks. Verify on real data: metric labels, `metrics_meta` types, the trace field names (`duration` in microseconds, `start_time` in nanoseconds) and the PromQL functions you rely on.
 - `/query/preview` accepts raw SQL only; PromQL is produced through questions.
 - Result rows are not stored in conversation history (data minimization). The UI says to re-run the question to see them.

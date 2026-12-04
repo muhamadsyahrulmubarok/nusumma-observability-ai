@@ -60,6 +60,35 @@ CREATE TABLE IF NOT EXISTS query_previews (
     expires_at REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS incidents (
+    id TEXT PRIMARY KEY,
+    organization TEXT NOT NULL,
+    key TEXT NOT NULL,
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    title TEXT NOT NULL,
+    stream_type TEXT,
+    stream TEXT,
+    service TEXT,
+    signal TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    occurrences INTEGER NOT NULL DEFAULT 1,
+    quiet_checks INTEGER NOT NULL DEFAULT 0,
+    rca_status TEXT NOT NULL DEFAULT 'pending',
+    rca TEXT,
+    rca_error TEXT,
+    evidence TEXT,
+    streams_used TEXT,
+    notified_at TEXT,
+    resolved_at TEXT,
+    resolved_by TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_incidents_key ON incidents(organization, key, status);
+CREATE INDEX IF NOT EXISTS ix_incidents_seen ON incidents(last_seen);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,

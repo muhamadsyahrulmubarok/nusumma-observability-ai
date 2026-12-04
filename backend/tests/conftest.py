@@ -74,6 +74,8 @@ class FakeOpenObserve:
         self.prom_calls: list[dict[str, Any]] = []
         self.prom_status = 200
         self.prom_data: dict[str, Any] = {"resultType": "matrix", "result": []}
+        # Optional hook: (stream_type, body) -> hits, for tests that need per-query data.
+        self.search_handler: Callable[[str | None, dict[str, Any]], list[dict[str, Any]]] | None = None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -109,7 +111,10 @@ class FakeOpenObserve:
                                   "auth": request.headers.get("authorization")})
             if self.search_status != 200:
                 return httpx.Response(self.search_status, json={"message": "Search field not found: foo"})
-            hits = self.trace_hits if stype == "traces" else self.hits
+            if self.search_handler is not None:
+                hits = self.search_handler(stype, body)
+            else:
+                hits = self.trace_hits if stype == "traces" else self.hits
             return httpx.Response(200, json={"took": 12, "hits": hits, "total": len(hits)})
         return httpx.Response(404, json={"message": "not found"})
 
@@ -124,10 +129,16 @@ class FakeLLM:
         self.planner: list[Any] = []
         self.analyst: list[Any] = []
         self.selector: list[Any] = []
+        self.rca: list[Any] = []
         self.fail: ProviderError | None = None
 
     async def generate(self, system: str, messages: list[LLMMessage], json_mode: bool = True) -> LLMResponse:
-        kind = "planner" if "query planner" in system else "analyst" if "result analyst" in system else "selector"
+        kind = (
+            "planner" if "query planner" in system
+            else "analyst" if "result analyst" in system
+            else "rca" if "incident analyst" in system
+            else "selector"
+        )
         self.calls.append({"kind": kind, "system": system, "messages": messages})
         if self.fail:
             raise self.fail

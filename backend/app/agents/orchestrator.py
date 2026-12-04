@@ -91,6 +91,24 @@ class Executed:
         return self.info.status != "success"
 
 
+@dataclass
+class PreparedResults:
+    tables: list[ResultTable] = field(default_factory=list)
+    analyst_results: list[dict[str, Any]] = field(default_factory=list)
+    limitations: list[str] = field(default_factory=list)
+    redaction: dict[str, int] = field(default_factory=dict)
+    rules: set[str] = field(default_factory=set)
+    rows_to_llm: int = 0
+
+
+def _range_label(start_us: int, end_us: int, tz_name: str) -> str:
+    tz = ZoneInfo(tz_name)
+    fmt = "%Y-%m-%d %H:%M"
+    start = datetime.fromtimestamp(start_us / 1e6, tz).strftime(fmt)
+    end = datetime.fromtimestamp(end_us / 1e6, tz).strftime(fmt)
+    return f"{start} – {end} {tz_name}"
+
+
 def _columns(rows: list[dict[str, Any]]) -> list[str]:
     cols: dict[str, None] = {}
     for row in rows:
@@ -240,56 +258,10 @@ class Orchestrator:
         queries = [e.info for e in executed]
         audit.rows_returned = sum(e.info.rows_returned or 0 for e in executed)
 
-        dp = self.s.data_protection
-        per_query_llm = max(10, dp.max_rows_to_llm // len(executed))
-        tables: list[ResultTable] = []
-        analyst_results: list[dict[str, Any]] = []
-        limitations: list[str] = []
-        redaction: dict[str, int] = {}
-        rules: set[str] = set()
-        rows_to_llm = 0
-        for e in executed:
-            c = e.compiled
-            label = c.title or ", ".join(c.streams)
-            tables.append(self._ui_table(e.rows, title=c.title, method=c.kind, summary=e.summary))
-            limitations.extend(f"{label}: {n}" for n in e.notes)
-            if e.failed:
-                limitations.append(f"{label}: the query failed ({e.info.error}).")
-                continue
-            if not e.rows:
-                limitations.append(
-                    f"No {c.stream_type} data found for {label} ({', '.join(c.streams)}) in {c.time_range_label}."
-                )
-            if c.kind == "sql" and len(e.rows) >= c.limit:
-                limitations.append(f"{label}: the result reached the row limit ({c.limit}); more rows may exist.")
-            llm_rows, stats = self.redactor.redact_rows(e.analyst_rows, per_query_llm, dp.max_value_chars)
-            summary = self.redactor.redact_obj(e.summary, stats, dp.max_value_chars) if e.summary else None
-            for k, v in stats.as_dict().items():
-                redaction[k] = redaction.get(k, 0) + v
-            rules.update(stats.rules)
-            if stats.rows_dropped:
-                limitations.append(f"{label}: only {len(llm_rows)} of {len(e.analyst_rows)} rows were sent for AI analysis.")
-            if stats.fields_masked or stats.values_masked:
-                limitations.append(f"{label}: some values were masked by the data-protection policy before analysis.")
-            rows_to_llm += len(llm_rows)
-            analyst_results.append({
-                "title": label,
-                "method": c.kind,
-                "telemetry_type": c.stream_type,
-                "streams": c.streams,
-                "query": c.query,
-                "time_range": c.time_range_label,
-                "metadata": {
-                    "rows_returned": e.info.rows_returned,
-                    "rows_in_payload": len(llm_rows),
-                    "row_limit": c.limit,
-                    "columns": _columns(e.rows),
-                    "query_duration_ms": e.duration_ms,
-                    **({"step_seconds": c.step_seconds} if c.step_seconds else {}),
-                },
-                **({"trace_summary": summary} if summary else {}),
-                "rows": llm_rows,
-            })
+        prepared = self.prepare_results(executed)
+        tables, analyst_results, limitations = prepared.tables, prepared.analyst_results, prepared.limitations
+        rows_to_llm = prepared.rows_to_llm
+        redaction, rules = prepared.redaction, prepared.rules
         audit.policy = {"llm_redaction": redaction, "llm_redaction_rules": sorted(rules)}
         limitations.extend(inv.missing_telemetry)
 
@@ -351,6 +323,102 @@ class Orchestrator:
             limitations=limitations + out.limitations,
             follow_up_questions=out.follow_up_questions[:3],
         )
+
+    # ------------------------------------------------- shared result handling
+
+    def prepare_results(self, executed: list[Executed]) -> "PreparedResults":
+        """Shape executed queries for the UI and (redacted) for the LLM."""
+        dp = self.s.data_protection
+        per_query_llm = max(10, dp.max_rows_to_llm // max(1, len(executed)))
+        out = PreparedResults()
+        for e in executed:
+            c = e.compiled
+            label = c.title or ", ".join(c.streams)
+            out.tables.append(self._ui_table(e.rows, title=c.title, method=c.kind, summary=e.summary))
+            out.limitations.extend(f"{label}: {n}" for n in e.notes)
+            if e.failed:
+                out.limitations.append(f"{label}: the query failed ({e.info.error}).")
+                continue
+            if not e.rows:
+                out.limitations.append(
+                    f"No {c.stream_type} data found for {label} ({', '.join(c.streams)}) in {c.time_range_label}."
+                )
+            if c.kind == "sql" and len(e.rows) >= c.limit:
+                out.limitations.append(
+                    f"{label}: the result reached the row limit ({c.limit}); more rows may exist."
+                )
+            llm_rows, stats = self.redactor.redact_rows(e.analyst_rows, per_query_llm, dp.max_value_chars)
+            summary = self.redactor.redact_obj(e.summary, stats, dp.max_value_chars) if e.summary else None
+            for k, v in stats.as_dict().items():
+                out.redaction[k] = out.redaction.get(k, 0) + v
+            out.rules.update(stats.rules)
+            if stats.rows_dropped:
+                out.limitations.append(
+                    f"{label}: only {len(llm_rows)} of {len(e.analyst_rows)} rows were sent for AI analysis."
+                )
+            if stats.fields_masked or stats.values_masked:
+                out.limitations.append(
+                    f"{label}: some values were masked by the data-protection policy before analysis."
+                )
+            out.rows_to_llm += len(llm_rows)
+            out.analyst_results.append({
+                "title": label,
+                "method": c.kind,
+                "telemetry_type": c.stream_type,
+                "streams": c.streams,
+                "query": c.query,
+                "time_range": c.time_range_label,
+                "metadata": {
+                    "rows_returned": e.info.rows_returned,
+                    "rows_in_payload": len(llm_rows),
+                    "row_limit": c.limit,
+                    "columns": _columns(e.rows),
+                    "query_duration_ms": e.duration_ms,
+                    **({"step_seconds": c.step_seconds} if c.step_seconds else {}),
+                },
+                **({"trace_summary": summary} if summary else {}),
+                "rows": llm_rows,
+            })
+        return out
+
+    async def investigate(
+        self,
+        principal: Principal,
+        org: str,
+        question: str,
+        context: dict[str, Any],
+        time_range: TimeRange,
+    ) -> tuple[Investigation, list[Executed], LLMResponse]:
+        """Plan and run queries for a background investigation (no conversation)."""
+        ctx = {"time_range": None, **context}
+        inv, compiled, resp = await self._plan_question(
+            principal, org, question, ctx, [], _noop, time_range_override=time_range,
+        )
+        if not compiled:
+            return inv, [], resp
+        executed = list(await asyncio.gather(*(self._run(c) for c in compiled)))
+        return inv, executed, resp
+
+    async def run_plan(self, principal: Principal, org: str, plan: QueryPlan) -> Executed:
+        """Compile, guard and run one code-built plan (used for follow-up steps)."""
+        schema = await self.schemas.get_schema(principal, org, plan.telemetry_type, plan.stream or "")
+        compiled = await self._compile_plan(principal, org, plan, {(schema.stream_type, schema.name): schema})
+        return await self._run(compiled)
+
+    async def run_sql(
+        self, principal: Principal, org: str, stream_type: str, sql: str, start_us: int, end_us: int,
+        title: str | None = None,
+    ) -> Executed:
+        """Guard and run code-built SQL against the principal's scope (detectors, follow-ups)."""
+        allowed = await self._allowed_names(principal, org, stream_type)
+        guarded = self.guard.validate(sql, allowed)
+        compiled = CompiledQuery(
+            organization=org, stream_type=stream_type, streams=guarded.tables,  # type: ignore[arg-type]
+            query=guarded.sql, start_us=start_us, end_us=end_us, limit=guarded.limit,
+            time_range_label=_range_label(start_us, end_us, self.s.query.timezone),
+            guard_notes=guarded.notes, title=title,
+        )
+        return await self._run(compiled)
 
     # --------------------------------------------------------- preview/execute
 

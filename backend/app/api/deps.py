@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import HTTPException, Request
 
@@ -17,6 +18,7 @@ from app.security.query_guard import QueryRejected
 from app.security.rate_limit import RateLimited
 from app.storage.audit import AuditStore
 from app.storage.conversations import ConversationNotFound, ConversationStore
+from app.storage.incidents import IncidentStore
 from app.storage.db import Database
 from app.storage.kv import SettingsStore
 from app.tools.openobserve_client import OpenObserveClient, OpenObserveError
@@ -36,6 +38,8 @@ class Container:
     conversations: ConversationStore
     audit: AuditStore
     settings_store: SettingsStore
+    incidents: IncidentStore | None = None
+    monitor: Any = None  # MonitorService when monitoring or the alert webhook is configured
 
 
 def get_container(request: Request) -> Container:

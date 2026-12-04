@@ -197,6 +197,65 @@ class StorageSettings(BaseModel):
     store_question_text: bool = True
 
 
+class MonitoringSettings(BaseModel):
+    """Background anomaly detection and automatic root-cause investigation."""
+
+    enabled: bool = False
+    interval_seconds: int = Field(300, ge=60)
+    # The current window is compared with the period just before it.
+    window_minutes: int = Field(5, ge=1, le=60)
+    baseline_minutes: int = Field(60, ge=5, le=1440)
+    # Organizations to watch. The monitor reads them as a synthetic principal
+    # whose access comes from these authorization groups (least privilege).
+    organizations: list[str] = Field(default_factory=list)
+    principal_groups: list[str] = Field(default_factory=lambda: ["monitor"])
+    # Error spike: at least this many errors AND this many times the baseline.
+    error_min_count: int = 10
+    error_ratio: float = 3.0
+    # Latency (traces): p95 at least this many times the baseline and above the floor.
+    latency_ratio: float = 2.0
+    latency_min_ms: float = 200.0
+    latency_min_spans: int = 20
+    # "Stopped sending data": rows expected per window before silence counts.
+    silence_min_baseline: int = 50
+    max_streams_per_run: int = 30
+    # Same signal again within this time updates the open incident instead of opening a new one.
+    cooldown_minutes: int = 30
+    # An incident resolves after this many consecutive clean checks.
+    resolve_after_checks: int = 3
+    # Investigations call the LLM; this caps the cost of an incident storm.
+    max_investigations_per_hour: int = 6
+    investigation_lookback_minutes: int = 30
+    # Language of incident reports and notifications ("id" or "en").
+    language: Literal["id", "en"] = "id"
+    # Shared secret for the OpenObserve alert webhook. Empty disables the webhook.
+    webhook_token: str = ""
+    # Alert incidents with no new firing for this long are resolved.
+    alert_resolve_minutes: int = 60
+    # Shift windows back so late-arriving data does not look like silence.
+    ingest_delay_seconds: int = 60
+    incident_retention_days: int = 90
+
+
+class TelegramSettings(BaseModel):
+    enabled: bool = False
+    bot_token: str = ""
+    chat_id: str = ""
+    message_thread_id: int | None = None
+    api_base: str = "https://api.telegram.org"
+
+
+class NotificationSettings(BaseModel):
+    # Base URL of the OpenObserve UI; links open the panel on the incident.
+    panel_url: str = ""
+    min_severity: Literal["warning", "critical"] = "warning"
+    notify_resolved: bool = True
+    max_per_hour: int = 20
+    # Local hour (query.timezone) for the daily summary; None disables it.
+    daily_digest_hour: int | None = Field(8, ge=0, le=23)
+    telegram: TelegramSettings = Field(default_factory=TelegramSettings)
+
+
 class Settings(BaseModel):
     server: ServerSettings = Field(default_factory=ServerSettings)
     openobserve: OpenObserveSettings = Field(default_factory=OpenObserveSettings)
@@ -207,6 +266,8 @@ class Settings(BaseModel):
     authorization: AuthorizationSettings = Field(default_factory=AuthorizationSettings)
     rate_limit: RateLimitSettings = Field(default_factory=RateLimitSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
+    monitoring: MonitoringSettings = Field(default_factory=MonitoringSettings)
+    notifications: NotificationSettings = Field(default_factory=NotificationSettings)
 
 
 def load_settings(path: str | os.PathLike[str] | None = None) -> Settings:
